@@ -77,6 +77,7 @@ async def _scan_postback_table(connection, table: str, *, batch_size: int, apply
     last_id = 0
     scanned = 0
     updated = 0
+    skipped_concurrent = 0
     invalid: list[dict[str, Any]] = []
     invalid_count = 0
     sources: Counter[str] = Counter()
@@ -113,22 +114,32 @@ async def _scan_postback_table(connection, table: str, *, batch_size: int, apply
                 and len(current_currency) <= 10
             ):
                 updates.append(
-                    {"id": int(row["id"]), "currency": current_currency, "currency_source": current_source}
+                    {
+                        "id": int(row["id"]),
+                        "currency": current_currency,
+                        "currency_source": current_source,
+                        "old_currency": row["currency"],
+                        "old_currency_source": row["currency_source"],
+                    }
                 )
         if updates:
-            await connection.execute(
+            update_result = await connection.execute(
                 text(
                     f"UPDATE {table} SET currency = :currency, currency_source = :currency_source "
-                    "WHERE id = :id"
+                    "WHERE id = :id AND currency <=> :old_currency "
+                    "AND currency_source <=> :old_currency_source"
                 ),
                 updates,
             )
+            affected = max(0, int(update_result.rowcount or 0))
             await connection.commit()
-            updated += len(updates)
+            updated += affected
+            skipped_concurrent += max(0, len(updates) - affected)
     return {
         "table": table,
         "scanned": scanned,
         "updated": updated,
+        "skipped_concurrent_or_unchanged": skipped_concurrent,
         "currencies": dict(sorted(currencies.items())),
         "sources": dict(sorted(sources.items())),
         "invalid_count": invalid_count,
@@ -140,6 +151,7 @@ async def _scan_deduction_logs(connection, *, batch_size: int, apply: bool) -> d
     last_id = 0
     scanned = 0
     updated = 0
+    skipped_concurrent = 0
     invalid: list[dict[str, Any]] = []
     invalid_count = 0
     sources: Counter[str] = Counter()
@@ -179,21 +191,25 @@ async def _scan_deduction_logs(connection, *, batch_size: int, apply: bool) -> d
                 if len(invalid) < 200:
                     invalid.append({"id": int(row["id"]), "currency": currency, "source": source})
             if apply and (row["currency"] != currency or row["currency_source"] != source):
-                updates.append({"id": int(row["id"]), "currency": currency, "currency_source": source})
+                updates.append({"id": int(row["id"]), "currency": currency, "currency_source": source, "old_currency": row["currency"], "old_currency_source": row["currency_source"]})
         if updates:
-            await connection.execute(
+            update_result = await connection.execute(
                 text(
                     "UPDATE conversion_deduction_logs SET currency = :currency, "
-                    "currency_source = :currency_source WHERE id = :id"
+                    "currency_source = :currency_source WHERE id = :id "
+                    "AND currency <=> :old_currency AND currency_source <=> :old_currency_source"
                 ),
                 updates,
             )
+            affected = max(0, int(update_result.rowcount or 0))
             await connection.commit()
-            updated += len(updates)
+            updated += affected
+            skipped_concurrent += max(0, len(updates) - affected)
     return {
         "table": "conversion_deduction_logs",
         "scanned": scanned,
         "updated": updated,
+        "skipped_concurrent_or_unchanged": skipped_concurrent,
         "currencies": dict(sorted(currencies.items())),
         "sources": dict(sorted(sources.items())),
         "invalid_count": invalid_count,
@@ -205,6 +221,7 @@ async def _scan_report_logs(connection, *, batch_size: int, apply: bool) -> dict
     last_id = 0
     scanned = 0
     updated = 0
+    skipped_concurrent = 0
     invalid: list[dict[str, Any]] = []
     invalid_count = 0
     sources: Counter[str] = Counter()
@@ -240,21 +257,25 @@ async def _scan_report_logs(connection, *, batch_size: int, apply: bool) -> dict
                 if len(invalid) < 200:
                     invalid.append({"id": int(row["id"]), "currency": currency, "source": source})
             if apply and (row["currency"] != currency or row["currency_source"] != source):
-                updates.append({"id": int(row["id"]), "currency": currency, "currency_source": source})
+                updates.append({"id": int(row["id"]), "currency": currency, "currency_source": source, "old_currency": row["currency"], "old_currency_source": row["currency_source"]})
         if updates:
-            await connection.execute(
+            update_result = await connection.execute(
                 text(
                     "UPDATE third_party_report_logs SET currency = :currency, "
-                    "currency_source = :currency_source WHERE id = :id"
+                    "currency_source = :currency_source WHERE id = :id "
+                    "AND currency <=> :old_currency AND currency_source <=> :old_currency_source"
                 ),
                 updates,
             )
+            affected = max(0, int(update_result.rowcount or 0))
             await connection.commit()
-            updated += len(updates)
+            updated += affected
+            skipped_concurrent += max(0, len(updates) - affected)
     return {
         "table": "third_party_report_logs",
         "scanned": scanned,
         "updated": updated,
+        "skipped_concurrent_or_unchanged": skipped_concurrent,
         "currencies": dict(sorted(currencies.items())),
         "sources": dict(sorted(sources.items())),
         "invalid_count": invalid_count,
