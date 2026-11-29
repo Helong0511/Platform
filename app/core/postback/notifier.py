@@ -38,6 +38,40 @@ from app.core.postback.notification.sender import (
 
 logger = logging.getLogger(__name__)
 
+
+async def _send_fallback_notification_with_fresh_session(
+    conversion_id: int,
+    message: str,
+    telegram_chat_id: str,
+) -> bool:
+    """降级异步通知使用独立 DB 会话，避免复用请求生命周期内的会话。"""
+    try:
+        async with AsyncSessionLocal() as notify_db:
+            result = await notify_db.execute(
+                select(PostbackConversion).where(PostbackConversion.id == conversion_id)
+            )
+            conversion = result.scalar_one_or_none()
+            if conversion is None:
+                logger.warning(
+                    "降级通知跳过：转化记录不存在 conversion_id=%s", conversion_id
+                )
+                return False
+            return await TelegramNotificationService.send_client_notification(
+                message=message,
+                telegram_chat_id=telegram_chat_id,
+                conversion=conversion,
+                db=notify_db,
+            )
+    except Exception as exc:
+        logger.error(
+            "降级通知发送异常：conversion_id=%s error_type=%s",
+            conversion_id,
+            type(exc).__name__,
+            exc_info=True,
+        )
+        return False
+
+
 NOTIFICATION_QUEUE_MAX_SIZE = 10000
 
 # 原子执行队列容量检查、LPUSH 与 TTL 更新，避免并发生产者越过硬容量上限。
@@ -280,12 +314,10 @@ class PostbackNotifier:
                             )
                             if 'telegram' in channels and telegram_chat_id:
                                 asyncio.create_task(
-                                    TelegramNotificationService.send_client_notification(
+                                    _send_fallback_notification_with_fresh_session(
+                                        conversion_id=conversion.id,
                                         message=message,
                                         telegram_chat_id=telegram_chat_id,
-                                        conversion=conversion,
-                                        db=db,
-                                        commit=False,
                                     )
                                 )
                             return  # 已降级为实时发送，直接返回
@@ -308,12 +340,10 @@ class PostbackNotifier:
                             )
                             if 'telegram' in channels and telegram_chat_id:
                                 asyncio.create_task(
-                                    TelegramNotificationService.send_client_notification(
+                                    _send_fallback_notification_with_fresh_session(
+                                        conversion_id=conversion.id,
                                         message=message,
                                         telegram_chat_id=telegram_chat_id,
-                                        conversion=conversion,
-                                        db=db,
-                                        commit=False,
                                     )
                                 )
                             return
@@ -329,14 +359,12 @@ class PostbackNotifier:
                         )
                         if 'telegram' in channels and telegram_chat_id:
                             asyncio.create_task(
-                                TelegramNotificationService.send_client_notification(
-                                    message=message,
-                                    telegram_chat_id=telegram_chat_id,
-                                    conversion=conversion,
-                                    db=db,
-                                    commit=False,
+                                    _send_fallback_notification_with_fresh_session(
+                                        conversion_id=conversion.id,
+                                        message=message,
+                                        telegram_chat_id=telegram_chat_id,
+                                    )
                                 )
-                            )
                 except Exception as e:
                     # Redis 操作失败时，降级为实时发送
                     logger.warning(
@@ -344,14 +372,12 @@ class PostbackNotifier:
                     )
                     if 'telegram' in channels and telegram_chat_id:
                         asyncio.create_task(
-                            TelegramNotificationService.send_client_notification(
-                                message=message,
-                                telegram_chat_id=telegram_chat_id,
-                                conversion=conversion,
-                                db=db,
-                                commit=False,
-                            )
-                        )
+                                    _send_fallback_notification_with_fresh_session(
+                                        conversion_id=conversion.id,
+                                        message=message,
+                                        telegram_chat_id=telegram_chat_id,
+                                    )
+                                )
 
             # TODO: 支持其他渠道（email, sms, webhook）
             # 这里可以添加其他渠道的通知发送逻辑
