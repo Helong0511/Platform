@@ -33,11 +33,12 @@
     sudo install -d -o root -g www-data -m 0750 /etc/platform/credentials
     sudo sh -c 'umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out /etc/platform/credentials/jwt_private_2026.pem'
     sudo openssl pkey -in /etc/platform/credentials/jwt_private_2026.pem -pubout -out /etc/platform/credentials/jwt_public_2026.pem
-    sudo chown root:www-data /etc/platform/credentials/jwt_private_2026.pem /etc/platform/credentials/jwt_public_2026.pem
-    sudo chmod 0640 /etc/platform/credentials/jwt_private_2026.pem
+    sudo chown www-data:www-data /etc/platform/credentials/jwt_private_2026.pem
+    sudo chown root:root /etc/platform/credentials/jwt_public_2026.pem
+    sudo chmod 0600 /etc/platform/credentials/jwt_private_2026.pem
     sudo chmod 0644 /etc/platform/credentials/jwt_public_2026.pem
 
-若 API/scheduler 不是 www-data，不要照搬属组；建立专用凭据组，仅授权必要服务读取私钥。目录必须阻止非授权用户遍历。密钥不得存放在 /data/Platform 仓库目录中。
+示例中私钥归 API/scheduler 实际运行账号 www-data 所有，权限为 0600；目录由 root 管理并通过 www-data 组授予遍历权限。必须先核实真实运行账号：若 API 与 scheduler 运行账号不同，应建立专用凭据组并单独设计访问控制，不能简单把私钥改成组可读，因为当前代码明确拒绝任何 group/other 权限位（mode & 0077 必须为 0）。目录必须阻止非授权用户遍历。密钥不得存放在 /data/Platform 仓库目录中。
 
 验证新公私钥配对，只输出公钥指纹：
 
