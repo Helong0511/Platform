@@ -188,9 +188,14 @@ async def archive_old_ad_data(months: int = 6) -> dict:
             archive_result = await db.execute(archive_sql, {"archive_date": archive_date})
             archived_count = archive_result.rowcount
 
-            # 如果归档数量为0，可能是数据已经归档过，记录警告但不报错
-            if archived_count == 0 and total_count > 0:
-                logger.warning(f"没有新数据被归档，可能数据已经归档过（日期 < {archive_date_str}）")
+            # INSERT IGNORE 可能因主键冲突、唯一键冲突或外键问题跳过部分行。
+            # 只有全部源记录均成功写入归档表，才允许删除主表；否则回滚并保留源数据。
+            if archived_count != total_count:
+                raise RuntimeError(
+                    "归档写入数量不匹配，已停止删除源数据："
+                    f"待归档={total_count}，实际写入={archived_count}，"
+                    f"日期<{archive_date_str}"
+                )
 
             logger.info(f"已归档 {archived_count} 条数据到归档表")
 
@@ -203,6 +208,13 @@ async def archive_old_ad_data(months: int = 6) -> dict:
 
             delete_result = await db.execute(delete_sql, {"archive_date": archive_date})
             deleted_count = delete_result.rowcount
+
+            # 删除数量必须与本次成功归档数量完全一致；不一致时回滚整个 DML 事务。
+            if deleted_count != archived_count:
+                raise RuntimeError(
+                    "源表删除数量与归档数量不匹配，事务已回滚："
+                    f"已归档={archived_count}，实际删除={deleted_count}"
+                )
 
             # 提交事务
             await db.commit()
