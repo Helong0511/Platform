@@ -111,11 +111,15 @@ class DiscountChecker:
                             deduction_reason="postback_volume_deduction",
                         )
                     except Exception as log_exc:
-                        logger.warning("记录扣量日志失败：%s", log_exc)
-                        if not settings.DEDUCTION_FAIL_OPEN:
-                            raise DeductionProcessingError(
-                                f"记录扣量日志失败: {log_exc}"
-                            ) from log_exc
+                        # 扣量审计日志是财务凭证；即使统计服务配置为 fail-open，
+                        # 也不能在日志未持久化时跳过转化并造成无凭证的财务扣减。
+                        logger.error(
+                            "记录扣量日志失败，拒绝提交本次 Postback：error_type=%s",
+                            type(log_exc).__name__,
+                        )
+                        raise DeductionProcessingError(
+                            f"记录扣量日志失败: {type(log_exc).__name__}"
+                        ) from log_exc
                     logger.info(
                         "转化扣量命中：offer_id=%s publisher_id=%s，跳过入库与转发",
                         offer_id,
@@ -136,11 +140,14 @@ class DiscountChecker:
                                 deduction_reason="postback_amount_deduction",
                             )
                         except Exception as log_exc:
-                            logger.warning("记录扣金额日志失败：%s", log_exc)
-                            if not settings.DEDUCTION_FAIL_OPEN:
-                                raise DeductionProcessingError(
-                                    f"记录扣金额日志失败: {log_exc}"
-                                ) from log_exc
+                            # 扣金额日志同样是财务凭证，不能被 fail-open 忽略。
+                            logger.error(
+                                "记录扣金额日志失败，拒绝提交本次 Postback：error_type=%s",
+                                type(log_exc).__name__,
+                            )
+                            raise DeductionProcessingError(
+                                f"记录扣金额日志失败: {type(log_exc).__name__}"
+                            ) from log_exc
         except DeductionProcessingError:
             raise
         except Exception as exc:
