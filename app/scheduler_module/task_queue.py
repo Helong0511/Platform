@@ -152,7 +152,10 @@ class TaskQueue:
                 # task_func 是普通函数，在线程池中执行
                 await asyncio.to_thread(task_func, *args, **kwargs)
             else:
-                logger.error(f"任务 '{task_name}' 的 task_func 类型无效: {type(task_func)}")
+                # 无效任务不能静默结束，否则调度包装层可能把它记录为成功。
+                raise TypeError(
+                    f"任务 '{task_name}' 的 task_func 类型无效: {type(task_func).__name__}"
+                )
         except Exception as e:
             log_scheduled_task_failure(
                 task_name,
