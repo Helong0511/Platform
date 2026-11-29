@@ -637,6 +637,24 @@ async def test_mysql_outbox_stale_worker_cannot_renew_or_finalize_after_takeover
         )
         assert stale_worker_finalize is False
 
+        # A 的 HTTP 请求可能在租约过期后才收到远端 200。
+        # 即使远端已确认接收，迟到的 A 也不能写入 response / trace / 完成时间，
+        # 否则会覆盖 B 的新租约结果，造成状态与远端事实不一致。
+        stale_late_success_ack = await report_module.update_report_log(
+            report_id,
+            status="success",
+            response_status=200,
+            response_body='{"events_received":1}',
+            log_id_from_response="late-worker-a-trace",
+            report_success_time=lease_clock[0],
+            completed_at=lease_clock[0],
+            clear_next_retry_time=True,
+            expected_lease_token=worker_a_token,
+            expected_identity_scope="platform_scoped",
+            expected_platform="meta",
+        )
+        assert stale_late_success_ack is False
+
         # B 仍持有有效令牌，可以完成状态确认。
         worker_b_finalize = await report_module.update_report_log(
             report_id,
@@ -655,6 +673,12 @@ async def test_mysql_outbox_stale_worker_cannot_renew_or_finalize_after_takeover
             assert final_row.status == "success"
             assert final_row.report_start_time is not None
             assert final_row.lease_token is None
+            # A 的迟到响应字段必须全部保持未写入；B 的终态不能被旧 Worker 污染。
+            assert final_row.response_status is None
+            assert final_row.response_body is None
+            assert final_row.log_id is None
+            assert final_row.report_success_time is None
+            assert final_row.completed_at is None
     finally:
         if engine is not None:
             await engine.dispose()
