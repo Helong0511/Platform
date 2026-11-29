@@ -163,3 +163,54 @@ def test_conversion_summary_does_not_publish_single_legacy_unknown_currency_as_u
     )
     assert summaries[0]["currency"] == "LEGACY_UNKNOWN"
     assert summaries[0]["currency_source"] == "legacy_unknown"
+
+def test_client_cap_allocates_currency_counts_without_losing_remainder():
+    from decimal import Decimal
+    from app.services.cpl.conversion_service import _apply_currency_bucket_cap
+
+    buckets = {
+        ("USD", "postback_explicit"): {
+            "conversion_count": 2,
+            "po": Decimal("20.00"),
+            "po_after_discount": Decimal("16.00"),
+        },
+        ("EUR", "postback_explicit"): {
+            "conversion_count": 3,
+            "po": Decimal("30.00"),
+            "po_after_discount": Decimal("24.00"),
+        },
+    }
+
+    total = _apply_currency_bucket_cap(buckets, 3)
+
+    assert total == 3
+    assert sum(item["conversion_count"] for item in buckets.values()) == 3
+    assert buckets[("USD", "postback_explicit")]["conversion_count"] == 1
+    assert buckets[("EUR", "postback_explicit")]["conversion_count"] == 2
+    assert buckets[("USD", "postback_explicit")]["po_after_discount"] == Decimal("9.60")
+    assert buckets[("EUR", "postback_explicit")]["po_after_discount"] == Decimal("14.40")
+    # 上游原始 PO 不参与客户侧 Cap 金额裁剪；客户响应脱敏逻辑负责隐藏该字段。
+    assert buckets[("USD", "postback_explicit")]["po"] == Decimal("20.00")
+
+
+def test_client_cap_currency_count_allocation_is_deterministic_for_equal_remainders():
+    from decimal import Decimal
+    from app.services.cpl.conversion_service import _apply_currency_bucket_cap
+
+    buckets = {
+        ("EUR", "source"): {
+            "conversion_count": 1,
+            "po": Decimal("1"),
+            "po_after_discount": Decimal("1"),
+        },
+        ("USD", "source"): {
+            "conversion_count": 1,
+            "po": Decimal("1"),
+            "po_after_discount": Decimal("1"),
+        },
+    }
+
+    assert _apply_currency_bucket_cap(buckets, 1) == 1
+    assert buckets[("EUR", "source")]["conversion_count"] == 1
+    assert buckets[("USD", "source")]["conversion_count"] == 0
+
