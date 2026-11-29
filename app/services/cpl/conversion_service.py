@@ -394,6 +394,7 @@ class ConversionService:
             click_alias.publisher_id.label("publisher_id"),
             PostbackConversion.currency.label("currency"),
             PostbackConversion.currency_source.label("currency_source"),
+            offer_alias.payout_currency.label("offer_currency"),
             func.count(PostbackConversion.id).label('conversion_count'),
             func.sum(PostbackConversion.original_payout).label('total_po_original'),
             func.sum(PostbackConversion.payout).label('total_po_discounted')
@@ -412,6 +413,7 @@ class ConversionService:
             click_alias.publisher_id,
             PostbackConversion.currency,
             PostbackConversion.currency_source,
+            offer_alias.payout_currency,
         )
 
         # 注意：对于通过 gid 或 client_id 匹配但没有 click_id 的记录，无法确定 offer_id 和 publisher_id
@@ -433,7 +435,7 @@ class ConversionService:
         calculated_total_conversions = 0
         conversion_data_list = []  # 暂存转化数据，用于第二遍处理
 
-        for offer_id_val, pub_id_val, currency_val, currency_source_val, conv_count_val, total_po_original_val, total_po_discounted_val in conversion_groups:
+        for offer_id_val, pub_id_val, currency_val, currency_source_val, offer_currency_val, conv_count_val, total_po_original_val, total_po_discounted_val in conversion_groups:
             # 由于使用内连接，offer_id和publisher_id不会为None
             key = (offer_id_val, pub_id_val)
             # 如果统计字典中不存在该键，初始化一个新的统计项
@@ -477,6 +479,8 @@ class ConversionService:
             conversion_data_list.append({
                 "key": key,
                 "currency_key": currency_key,
+                "currency_value": currency_value,
+                "offer_currency": str(offer_currency_val or "USD").strip().upper(),
                 "conv_count_val": conv_count_val,
                 "po_original_val": po_original_val,
                 "po_discounted_val": po_discounted_val,
@@ -544,6 +548,8 @@ class ConversionService:
             po_original_val = conv_data["po_original_val"]
             po_discounted_val = conv_data["po_discounted_val"]
             currency_key = conv_data["currency_key"]
+            currency_value = conv_data["currency_value"]
+            offer_currency = conv_data["offer_currency"]
             safe_offer_id = conv_data["safe_offer_id"]
             safe_pub_id = conv_data["safe_pub_id"]
 
@@ -553,7 +559,11 @@ class ConversionService:
 
             if assignment_key in offer_publisher_assignments_map:
                 assignment = offer_publisher_assignments_map[assignment_key]
-                if assignment and assignment.affiliate_payout is not None:
+                if (
+                    assignment
+                    and assignment.affiliate_payout is not None
+                    and currency_value == offer_currency
+                ):
                     # 上游金额（使用original_payout）
                     upstream_amount = po_original_val
                     # 如果上游金额大于下游PO，使用下游PO金额
