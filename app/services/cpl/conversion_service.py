@@ -136,9 +136,25 @@ def _sanitize_conversion_summary_for_client(summary: Dict[str, Any]) -> Dict[str
     stats_list = sanitized.get("stats_list") or []
     sanitized["stats_list"] = [
         {
-            key: value
-            for key, value in item.items()
-            if key not in _CLIENT_HIDDEN_STATS_KEYS
+            **{
+                key: value
+                for key, value in item.items()
+                if key not in _CLIENT_HIDDEN_STATS_KEYS
+            },
+            **(
+                {
+                    "currency_groups": [
+                        {
+                            key: value
+                            for key, value in group.items()
+                            if key not in {"po", "total_po", "total_profit"}
+                        }
+                        for group in item.get("currency_groups", [])
+                    ]
+                }
+                if "currency_groups" in item
+                else {}
+            ),
         }
         for item in stats_list
     ]
