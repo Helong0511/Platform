@@ -673,9 +673,7 @@ class ConversionService:
                         # 应用downstream_cap限制
                         max_conversions = assignment.downstream_cap
                         if stat["conversion_count"] > max_conversions:
-                            # 计算调整比例
-                            adjustment_ratio = max_conversions / stat["conversion_count"]
-                            # 调整转化数
+                            # 调整行级转化数
                             stat["conversion_count"] = max_conversions
                             # 最大余数分配确保币种分组计数之和与行级 Cap 完全一致。
                             _apply_currency_bucket_cap(
