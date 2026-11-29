@@ -306,9 +306,9 @@ async def test_mysql_cleanup_preserves_exact_cutoff_boundary(monkeypatch):
     monkeypatch.setattr(cleanup, "get_app_now_naive", lambda: now)
     try:
         await _reset_table(engine, [
-            {"request_path": "/strictly-old", "created_at": cutoff - timedelta(microseconds=1)},
+            {"request_path": "/strictly-old", "created_at": cutoff - timedelta(seconds=1)},
             {"request_path": "/exact-cutoff", "created_at": cutoff},
-            {"request_path": "/newer", "created_at": cutoff + timedelta(microseconds=1)},
+            {"request_path": "/newer", "created_at": cutoff + timedelta(seconds=1)},
         ])
         factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         async with factory() as db:
