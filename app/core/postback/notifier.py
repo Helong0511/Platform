@@ -40,6 +40,37 @@ logger = logging.getLogger(__name__)
 
 NOTIFICATION_QUEUE_MAX_SIZE = 10000
 
+# 原子执行队列容量检查、LPUSH 与 TTL 更新，避免并发生产者越过硬容量上限。
+_ENQUEUE_NOTIFICATION_WITH_LIMIT_LUA = """
+local current_length = redis.call('LLEN', KEYS[1])
+local max_size = tonumber(ARGV[1])
+if current_length >= max_size then
+    return 0
+end
+local new_length = redis.call('LPUSH', KEYS[1], ARGV[3])
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+return new_length
+"""
+
+
+async def _enqueue_notification_with_limit(
+    redis_client,
+    queue_key: str,
+    payload: str,
+    ttl_seconds: int,
+    max_size: int = NOTIFICATION_QUEUE_MAX_SIZE,
+) -> int:
+    """原子入队并设置 TTL；返回新长度，容量已满时返回 0。"""
+    result = await redis_client.eval(
+        _ENQUEUE_NOTIFICATION_WITH_LIMIT_LUA,
+        1,
+        queue_key,
+        max_size,
+        ttl_seconds,
+        payload,
+    )
+    return int(result)
+
 
 class PostbackNotifier:
     """Postback 通知器（向后兼容门面）"""
@@ -259,14 +290,22 @@ class PostbackNotifier:
                                 )
                             return  # 已降级为实时发送，直接返回
 
-                        # 检查队列长度，防止内存溢出
-                        queue_length = await redis_client.llen(queue_key)
-                        if queue_length >= NOTIFICATION_QUEUE_MAX_SIZE:
+                        # 原子检查容量、入队并刷新 TTL，避免并发生产者同时越过上限。
+                        queue_ttl_seconds = 7200 if notification_frequency == 'hourly' else 172800
+                        queue_length = await _enqueue_notification_with_limit(
+                            redis_client,
+                            queue_key,
+                            json.dumps(notification_item, ensure_ascii=False),
+                            queue_ttl_seconds,
+                        )
+                        if queue_length == 0:
                             logger.warning(
-                                f"通知队列已满（{queue_length}/{NOTIFICATION_QUEUE_MAX_SIZE}），"
-                                f"通知可能丢失: conversion_id={conversion.id}, queue_key={queue_key}"
+                                "通知队列已满（%s/%s），降级为实时发送: conversion_id=%s queue_key=%s",
+                                NOTIFICATION_QUEUE_MAX_SIZE,
+                                NOTIFICATION_QUEUE_MAX_SIZE,
+                                conversion.id,
+                                queue_key,
                             )
-                            # 队列已满时，降级为实时发送
                             if 'telegram' in channels and telegram_chat_id:
                                 asyncio.create_task(
                                     TelegramNotificationService.send_client_notification(
@@ -277,20 +316,7 @@ class PostbackNotifier:
                                         commit=False,
                                     )
                                 )
-                            return  # 队列已满，已降级为实时发送，直接返回
-
-                        # 将通知项添加到 Redis 列表
-                        await redis_client.lpush(
-                            queue_key,
-                            json.dumps(notification_item, ensure_ascii=False)
-                        )
-
-                        # 设置过期时间（hourly: 2小时，daily: 2天）
-                        # 注意：每次添加新项时都更新过期时间，确保队列不会过早过期
-                        if notification_frequency == 'hourly':
-                            await redis_client.expire(queue_key, 7200)  # 2小时（足够覆盖1小时汇总周期）
-                        elif notification_frequency == 'daily':
-                            await redis_client.expire(queue_key, 172800)  # 2天（足够覆盖1天汇总周期）
+                            return
 
                         logger.debug(
                             f"通知已加入汇总队列: conversion_id={conversion.id}, "
