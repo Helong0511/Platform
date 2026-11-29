@@ -76,6 +76,13 @@ async def check_cap(
         
         result = await db.execute(query)
         caps = result.scalars().all()
+
+        # 零额度表示禁止新增转化；不能使用 truthy 判断把 0 当作未配置。
+        for cap in caps:
+            if cap.daily_cap == 0:
+                return False, "已达到每日Cap限制: 0 (当前: 0)"
+            if cap.total_cap == 0:
+                return False, "已达到总Cap限制: 0 (当前: 0)"
         
         if not caps:
             # 没有 Cap 配置，允许通过
@@ -342,6 +349,12 @@ async def increment_cap_count(
         
         result = await db.execute(query)
         caps = list(result.scalars().all())
+
+        # 最终预留路径必须再次拒绝零额度，不能依赖只读预检查。
+        for cap in caps:
+            if cap.daily_cap == 0 or cap.total_cap == 0:
+                await _refresh_offer_caps(db, caps)
+                return _result(False, "cap_exceeded")
         
         now = get_app_now_naive()
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
