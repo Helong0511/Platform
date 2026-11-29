@@ -116,3 +116,55 @@ async def test_priority_order_is_preserved_with_bounded_queue():
     release.set()
     await asyncio.wait_for(queue.wait_for_completion(timeout=2), timeout=3)
     assert execution_order == ["running", "high", "low"]
+
+
+@pytest.mark.asyncio
+async def test_cancelling_running_task_releases_slot_and_starts_queued_task():
+    queue = TaskQueue(max_concurrent_tasks=1, max_pending_tasks=1)
+    started = asyncio.Event()
+    completed = []
+
+    async def blocked_task():
+        started.set()
+        await asyncio.Event().wait()
+
+    async def queued_task():
+        completed.append("queued")
+
+    await queue.submit("blocked", blocked_task)
+    await asyncio.wait_for(started.wait(), timeout=2)
+    await queue.submit("queued", queued_task)
+
+    running_task = next(iter(queue.running_tasks))
+    running_task.cancel()
+    await asyncio.gather(running_task, return_exceptions=True)
+    await asyncio.wait_for(queue.wait_for_completion(timeout=2), timeout=3)
+
+    status = await queue.get_queue_status()
+    assert completed == ["queued"]
+    assert status["current_running"] == 0
+    assert status["queue_length"] == 0
+    assert status["running_tasks"] == []
+
+
+@pytest.mark.asyncio
+async def test_invalid_task_callable_is_recorded_as_failure(monkeypatch):
+    from app.scheduler_module import task_queue as task_queue_module
+
+    failures = []
+    monkeypatch.setattr(
+        task_queue_module,
+        "log_scheduled_task_failure",
+        lambda task_name, error, **kwargs: failures.append(
+            (task_name, type(error).__name__)
+        ),
+    )
+    queue = TaskQueue(max_concurrent_tasks=1, max_pending_tasks=0)
+
+    await queue.submit("invalid", object())
+    await asyncio.wait_for(queue.wait_for_completion(timeout=2), timeout=3)
+
+    status = await queue.get_queue_status()
+    assert failures == [("invalid", "TypeError")]
+    assert status["current_running"] == 0
+    assert status["running_tasks"] == []
