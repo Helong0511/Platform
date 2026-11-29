@@ -214,15 +214,12 @@ def apply_deduct_ratio(
     result = value * (1 - ratio)
     if truncate_places is None:
         return result
-    if (
-        not isinstance(truncate_places, int)
-        or isinstance(truncate_places, bool)
-        or truncate_places < 0
-        or truncate_places > 12
-    ):
+    if not isinstance(truncate_places, int) or isinstance(truncate_places, bool) or truncate_places < 0 or truncate_places > 12:
         raise ValueError("truncate_places 必须为 0 到 12 的整数或 None")
     quantum = Decimal(1).scaleb(-truncate_places)
     return result.quantize(quantum, rounding=ROUND_DOWN)
+
+
 def get_date_range(date_obj: datetime | Any) -> tuple[datetime, datetime]:
     """
     获取日期范围（当天的开始和结束时间）。
@@ -288,6 +285,15 @@ def get_app_now_naive() -> datetime:
         datetime: 应用时区的当前时间（naive，不带时区信息）
     """
     return datetime.now(APP_TIMEZONE).replace(tzinfo=None)
+
+
+def get_app_now_naive_floor_second() -> datetime:
+    """
+    获取应用时区当前时间并向下截断到整秒。
+
+    MySQL DATETIME 默认精度为秒；向下截断可避免微秒精度造成时间窗口边界偏差。
+    """
+    return get_app_now_naive().replace(microsecond=0)
 
 
 def parse_date_to_app_timezone(date_str: str, is_end_date: bool = False) -> datetime:

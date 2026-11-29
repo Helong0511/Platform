@@ -13,9 +13,9 @@
 对应路由：app/api_v1/cpl/conversions
 """
 from typing import Optional, List, Dict, Any, Tuple
+from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
-from sqlalchemy import func, and_, or_, case, cast, Integer
+from sqlalchemy import select, func, and_, or_, case, cast, Integer
 from sqlalchemy.orm import aliased
 
 from app.models.models import (
@@ -35,6 +35,45 @@ def _exclusive_end_datetime(end_date: str) -> datetime:
     """把包含式结束日期转换为次日零点的排他上界。"""
     return parse_date_to_app_timezone(end_date, is_end_date=False) + timedelta(days=1)
 
+
+def _apply_currency_bucket_cap(currency_amounts: Dict[Tuple[str, str], Dict[str, Any]], max_count: int) -> int:
+    """按最大余数法分配 Cap，保证各币种分组计数之和严格等于裁剪后的总数。"""
+    buckets = list(currency_amounts.items())
+    total_count = sum(max(0, int(bucket.get("conversion_count") or 0)) for _, bucket in buckets)
+    cap = max(0, int(max_count))
+    if total_count <= cap:
+        return total_count
+    if total_count == 0 or not buckets:
+        return 0
+
+    allocations = []
+    allocated = 0
+    for key, bucket in buckets:
+        count = max(0, int(bucket.get("conversion_count") or 0))
+        quotient, remainder = divmod(count * cap, total_count)
+        allocations.append([key, bucket, quotient, remainder])
+        allocated += quotient
+
+    # 最大余数优先；余数相同时按币种/来源稳定排序，确保结果可复现。
+    remaining = cap - allocated
+    allocations.sort(
+        key=lambda item: (
+            -item[3],
+            str(item[0][0]).upper(),
+            str(item[0][1]),
+        )
+    )
+    for index in range(remaining):
+        allocations[index][2] += 1
+
+    revenue_ratio = Decimal(cap) / Decimal(total_count)
+    final_count = 0
+    for _, bucket, allocated_count, _ in allocations:
+        bucket["conversion_count"] = allocated_count
+        bucket["po_after_discount"] *= revenue_ratio
+        final_count += allocated_count
+    return final_count
+
 # 客户不可见的上游金额与广告主字段（文档约定仅管理员可见）
 _CLIENT_HIDDEN_SUMMARY_TOTAL_KEYS = frozenset({"total_po", "total_profit"})
 _CLIENT_HIDDEN_STATS_KEYS = frozenset({
@@ -43,6 +82,87 @@ _CLIENT_HIDDEN_STATS_KEYS = frozenset({
     "advertiser_id",
     "advertiser_name",
 })
+
+
+def _build_currency_summaries(stats_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """按币种和币种来源分别汇总；金额全程使用 Decimal 字符串。"""
+    totals: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for item in stats_list:
+        count = int(item.get("conversion_count") or 0)
+        if count <= 0:
+            continue
+
+        raw_currency = item.get("currency")
+        raw_source = item.get("currency_source")
+        currency = str(raw_currency or "legacy_unknown").strip().upper() or "legacy_unknown"
+        source = str(raw_source or "legacy_unknown").strip() or "legacy_unknown"
+        key = (currency, source)
+
+        original_value = item.get("po")
+        downstream_value = item.get("po_after_discount")
+        if original_value is None or downstream_value is None:
+            # 不完整或未知金额不进入可加总的币种财务汇总。
+            continue
+        original = original_value if isinstance(original_value, Decimal) else Decimal(str(original_value))
+        downstream = downstream_value if isinstance(downstream_value, Decimal) else Decimal(str(downstream_value))
+
+        summary = totals.setdefault(
+            key,
+            {
+                "currency": currency,
+                "currency_source": source,
+                "conversion_count": 0,
+                "total_po": Decimal("0"),
+                "total_po_after_discount": Decimal("0"),
+                "total_profit": Decimal("0"),
+            },
+        )
+        summary["conversion_count"] += count
+        summary["total_po"] += original
+        summary["total_po_after_discount"] += downstream
+        summary["total_profit"] += original - downstream
+
+    return [
+        {
+            **summary,
+            "total_po": format(summary["total_po"], "f"),
+            "total_po_after_discount": format(summary["total_po_after_discount"], "f"),
+            "total_profit": format(summary["total_profit"], "f"),
+        }
+        for _, summary in sorted(totals.items())
+    ]
+
+def _build_offer_currency_breakdown(rows: List[Tuple[Any, Any, Any, Any]]) -> Dict[str, Any]:
+    """按转化事实币种/来源聚合 Offer 金额，不回退当前 Offer 配置币种。"""
+    groups = []
+    total_count = 0
+    for currency_value, source_value, count_value, amount_value in rows:
+        currency = str(currency_value or "legacy_unknown").strip().upper() or "legacy_unknown"
+        source = str(source_value or "legacy_unknown").strip() or "legacy_unknown"
+        amount = amount_value if isinstance(amount_value, Decimal) else Decimal(str(amount_value or 0))
+        count = int(count_value or 0)
+        total_count += count
+        groups.append({
+            "currency": currency,
+            "currency_source": source,
+            "amount": format(amount, "f"),
+            "conversion_count": count,
+        })
+    groups.sort(key=lambda item: (item["currency"], item["currency_source"]))
+    # 旧版单金额字段只在唯一且可信的币种/来源组时保留；其余场景显式返回 null。
+    if len(groups) == 1 and groups[0]["currency"] != "LEGACY_UNKNOWN":
+        return {
+            "count": total_count,
+            "po": groups[0]["amount"],
+            "currency": groups[0]["currency"],
+            "currency_groups": groups,
+        }
+    return {
+        "count": total_count,
+        "po": None,
+        "currency": None,
+        "currency_groups": groups,
+    }
 
 
 def _sanitize_conversion_summary_for_client(summary: Dict[str, Any]) -> Dict[str, Any]:
@@ -55,12 +175,37 @@ def _sanitize_conversion_summary_for_client(summary: Dict[str, Any]) -> Dict[str
     stats_list = sanitized.get("stats_list") or []
     sanitized["stats_list"] = [
         {
-            key: value
-            for key, value in item.items()
-            if key not in _CLIENT_HIDDEN_STATS_KEYS
+            **{
+                key: value
+                for key, value in item.items()
+                if key not in _CLIENT_HIDDEN_STATS_KEYS
+            },
+            **(
+                {
+                    "currency_groups": [
+                        {
+                            key: value
+                            for key, value in group.items()
+                            if key not in {"po", "total_po", "total_profit"}
+                        }
+                        for group in item.get("currency_groups", [])
+                    ]
+                }
+                if "currency_groups" in item
+                else {}
+            ),
         }
         for item in stats_list
     ]
+    if "currency_summaries" in sanitized:
+        sanitized["currency_summaries"] = [
+            {
+                key: value
+                for key, value in item.items()
+                if key not in {"total_po", "total_profit"}
+            }
+            for item in sanitized["currency_summaries"]
+        ]
     return sanitized
 
 
@@ -154,6 +299,7 @@ class ConversionService:
                     "total_po": 0.0,
                     "total_po_after_discount": 0.0,
                     "total_profit": 0.0,
+                    "currency_summaries": [],
                     "stats_list": [],
                     "start_date": start_date or (start_datetime.strftime("%Y-%m-%d")),
                     "end_date": end_date or (end_datetime.strftime("%Y-%m-%d"))
@@ -176,6 +322,7 @@ class ConversionService:
                     "total_po": 0.0,
                     "total_po_after_discount": 0.0,
                     "total_profit": 0.0,
+                    "currency_summaries": [],
                     "stats_list": [],
                     "start_date": start_date or (start_datetime.strftime("%Y-%m-%d")),
                     "end_date": end_date or (end_datetime.strftime("%Y-%m-%d"))
@@ -248,7 +395,8 @@ class ConversionService:
                 "click_count": click_count_val,
                 "conversion_count": 0,
                 "po": 0.0,
-                "po_after_discount": 0.0
+                "po_after_discount": 0.0,
+                "currency_amounts": {}
             }
 
             if offer_id_val:
@@ -299,6 +447,9 @@ class ConversionService:
         conversion_group_query = select(
             click_alias.offer_id.label("offer_id"),
             click_alias.publisher_id.label("publisher_id"),
+            PostbackConversion.currency.label("currency"),
+            PostbackConversion.currency_source.label("currency_source"),
+            offer_alias.payout_currency.label("offer_currency"),
             func.count(PostbackConversion.id).label('conversion_count'),
             func.sum(PostbackConversion.original_payout).label('total_po_original'),
             func.sum(PostbackConversion.payout).label('total_po_discounted')
@@ -314,7 +465,10 @@ class ConversionService:
             )
         ).group_by(
             click_alias.offer_id,
-            click_alias.publisher_id
+            click_alias.publisher_id,
+            PostbackConversion.currency,
+            PostbackConversion.currency_source,
+            offer_alias.payout_currency,
         )
 
         # 注意：对于通过 gid 或 client_id 匹配但没有 click_id 的记录，无法确定 offer_id 和 publisher_id
@@ -334,11 +488,9 @@ class ConversionService:
         # 处理转化数据
         # 第一遍：收集所有转化数据，计算总转化数量和总支付金额，收集offer_ids和publisher_ids
         calculated_total_conversions = 0
-        calculated_total_po = 0.0
-        calculated_total_po_after_discount = 0.0
         conversion_data_list = []  # 暂存转化数据，用于第二遍处理
 
-        for offer_id_val, pub_id_val, conv_count_val, total_po_original_val, total_po_discounted_val in conversion_groups:
+        for offer_id_val, pub_id_val, currency_val, currency_source_val, offer_currency_val, conv_count_val, total_po_original_val, total_po_discounted_val in conversion_groups:
             # 由于使用内连接，offer_id和publisher_id不会为None
             key = (offer_id_val, pub_id_val)
             # 如果统计字典中不存在该键，初始化一个新的统计项
@@ -349,19 +501,41 @@ class ConversionService:
                     "click_count": 0,
                     "conversion_count": 0,
                     "po": 0.0,
-                    "po_after_discount": 0.0
+                    "po_after_discount": 0.0,
+                    "currency_amounts": {}
                 }
 
-            # 更新转化数量
+            # 使用转化事实中的币种和来源，禁止回退到当前 Offer 配置币种。
+            currency_source = str(currency_source_val or "legacy_unknown").strip() or "legacy_unknown"
+            # legacy_unknown 的结构默认 USD 不是可信事实币种，统一归入未知组。
+            currency_value = (
+                "LEGACY_UNKNOWN"
+                if currency_source == "legacy_unknown"
+                else (str(currency_val or "legacy_unknown").strip().upper() or "legacy_unknown")
+            )
+            currency_key = (currency_value, currency_source)
+            po_original_val = total_po_original_val if isinstance(total_po_original_val, Decimal) else Decimal(str(total_po_original_val or 0))
+            po_discounted_val = total_po_discounted_val if isinstance(total_po_discounted_val, Decimal) else Decimal(str(total_po_discounted_val or 0))
+            bucket = stats_dict[key]["currency_amounts"].setdefault(
+                currency_key,
+                {
+                    "currency": currency_value,
+                    "currency_source": currency_source,
+                    "conversion_count": 0,
+                    "po": Decimal("0"),
+                    "po_after_discount": Decimal("0"),
+                },
+            )
+            bucket["conversion_count"] += int(conv_count_val or 0)
+            bucket["po"] += po_original_val
+            bucket["po_after_discount"] += po_discounted_val
             stats_dict[key]["conversion_count"] += conv_count_val
-            # po 字段使用原始金额（管理员可见）
-            po_original_val = float(total_po_original_val) if total_po_original_val else 0.0
-            stats_dict[key]["po"] += po_original_val
 
-            # 暂存转化数据，用于第二遍处理
-            po_discounted_val = float(total_po_discounted_val) if total_po_discounted_val else 0.0
             conversion_data_list.append({
                 "key": key,
+                "currency_key": currency_key,
+                "currency_value": currency_value,
+                "offer_currency": str(offer_currency_val or "USD").strip().upper(),
                 "conv_count_val": conv_count_val,
                 "po_original_val": po_original_val,
                 "po_discounted_val": po_discounted_val,
@@ -369,24 +543,17 @@ class ConversionService:
                 "safe_pub_id": pub_id_val
             })
 
-            # 累加转化数量和支付金额（从分组统计结果汇总，确保与分组统计一致）
             calculated_total_conversions += conv_count_val
-            calculated_total_po += po_original_val
-            calculated_total_po_after_discount += po_discounted_val
 
             # 更新offer_ids和publisher_ids集合
             offer_ids.add(offer_id_val)
             publisher_ids.add(pub_id_val)
 
-        # 使用从分组统计汇总的总转化数量和总支付金额（确保与分组统计一致）
-        # 总转化数量应该等于所有分组转化数量的总和
+        # 转化数量可跨币种求和，金额必须始终留在币种/来源分组内。
         total_conversions = calculated_total_conversions
-        # 总支付金额：使用原始金额（管理员可见）
-        total_po = calculated_total_po
-        # 扣价后的总支付金额（所有用户可见）
-        total_po_after_discount = calculated_total_po_after_discount
-        # 计算总利润：总支付金额 - 扣价后的总支付金额
-        total_profit = total_po - total_po_after_discount
+        total_po = None
+        total_po_after_discount = None
+        total_profit = None
 
         # 重新计算总转化率（使用更新后的总转化数量）
         cr = (total_conversions / total_clicks * 100) if total_clicks > 0 else 0
@@ -430,12 +597,14 @@ class ConversionService:
                 offer_publisher_assignments_map[key] = assignment
 
         # --- 第二遍：按 affiliate_payout 裁剪下游可见收益 ---
-        calculated_total_po_after_discount = 0.0
         for conv_data in conversion_data_list:
             key = conv_data["key"]
             conv_count_val = conv_data["conv_count_val"]
             po_original_val = conv_data["po_original_val"]
             po_discounted_val = conv_data["po_discounted_val"]
+            currency_key = conv_data["currency_key"]
+            currency_value = conv_data["currency_value"]
+            offer_currency = conv_data["offer_currency"]
             safe_offer_id = conv_data["safe_offer_id"]
             safe_pub_id = conv_data["safe_pub_id"]
 
@@ -445,7 +614,11 @@ class ConversionService:
 
             if assignment_key in offer_publisher_assignments_map:
                 assignment = offer_publisher_assignments_map[assignment_key]
-                if assignment and assignment.affiliate_payout is not None:
+                if (
+                    assignment
+                    and assignment.affiliate_payout is not None
+                    and currency_value == offer_currency
+                ):
                     # 上游金额（使用original_payout）
                     upstream_amount = po_original_val
                     # 如果上游金额大于下游PO，使用下游PO金额
@@ -455,12 +628,9 @@ class ConversionService:
                         # 简化处理：使用扣量后的金额，但不超过下游PO * 转化数量
                         actual_revenue = min(po_discounted_val, assignment.affiliate_payout * conv_count_val)
 
-            stats_dict[key]["po_after_discount"] += actual_revenue
-            calculated_total_po_after_discount += actual_revenue
-
-        # 更新扣价后的总支付金额和总利润
-        total_po_after_discount = calculated_total_po_after_discount
-        total_profit = total_po - total_po_after_discount
+            stats_dict[key]["currency_amounts"][currency_key]["po_after_discount"] += (
+                actual_revenue - po_discounted_val
+            )
 
         # --- 客户角色：downstream_cap 仅裁剪展示（只读，不关短链）---
         # 关短链由 Postback Cap 流水线负责；GET 汇总不写库。
@@ -491,7 +661,6 @@ class ConversionService:
             if has_row_caps or conversion_cap > 0:
                 # 重新计算总转化数和总收益
                 total_conversions = 0
-                total_po_after_discount = 0.0
                 
                 # 对每个(offer_id, publisher_id)组合应用downstream_cap限制（仅内存裁剪）
                 for key, stat in stats_dict.items():
@@ -504,23 +673,21 @@ class ConversionService:
                         # 应用downstream_cap限制
                         max_conversions = assignment.downstream_cap
                         if stat["conversion_count"] > max_conversions:
-                            # 计算调整比例
-                            adjustment_ratio = max_conversions / stat["conversion_count"]
-                            # 调整转化数
+                            # 调整行级转化数
                             stat["conversion_count"] = max_conversions
-                            # 按相同比例调整收益
-                            stat["po_after_discount"] *= adjustment_ratio
+                            # 最大余数分配确保币种分组计数之和与行级 Cap 完全一致。
+                            _apply_currency_bucket_cap(
+                                stat["currency_amounts"],
+                                max_conversions,
+                            )
                             # 重新计算CR
                             if stat["click_count"] > 0:
                                 cr_val = (stat["conversion_count"] / stat["click_count"] * 100)
                                 stat["cr"] = round(cr_val, 2)
                     
-                    # 累加总转化数和总收益
+                    # 只累加转化数量；金额仍分别保存在币种分组中。
                     total_conversions += stat["conversion_count"]
-                    total_po_after_discount += stat["po_after_discount"]
                 
-                # 重新计算总利润
-                total_profit = total_po - total_po_after_discount
                 # 重新计算转化率
                 cr = (total_conversions / total_clicks * 100) if total_clicks > 0 else 0
 
@@ -540,15 +707,27 @@ class ConversionService:
             publisher_name = publisher.publisher_name if publisher else (
                 "未关联渠道" if publisher_id_val else "未关联渠道")
 
-            # po_after_discount 已经在分组统计时计算好了（使用扣减后的金额）
-            po_after_discount = stat["po_after_discount"]
+            # 单个 Offer/渠道可能有多个币种/来源组；多组时旧单金额字段返回 null。
+            currency_groups = [
+                {
+                    **bucket,
+                    "po": format(bucket["po"], "f"),
+                    "po_after_discount": format(bucket["po_after_discount"], "f"),
+                }
+                for _, bucket in sorted(stat["currency_amounts"].items())
+            ]
+            single_group = currency_groups[0] if len(currency_groups) == 1 else None
+            po_value = single_group["po"] if single_group else None
+            po_after_discount = single_group["po_after_discount"] if single_group else None
+            currency_value = single_group["currency"] if single_group else None
+            currency_source_value = single_group["currency_source"] if single_group else None
 
             # 计算CR（转化率）
             cr_val = (stat["conversion_count"] / stat["click_count"] * 100) if stat["click_count"] > 0 else 0
 
             # 计算收益：收益 = conversion_count * PO(扣减后的)
             # po_after_discount 已经是所有转化的总PO扣减后，所以收益 = po_after_discount
-            revenue = round(po_after_discount, 2) if stat["conversion_count"] > 0 else 0.0
+            revenue = po_after_discount if stat["conversion_count"] > 0 else None
 
             # 获取Adv PO（上游给的单价，即Offer.payout）
             adv_po = float(offer.payout) if offer and offer.payout is not None else None
@@ -576,9 +755,12 @@ class ConversionService:
                 "click_count": stat["click_count"],
                 "conversion_count": stat["conversion_count"],
                 "cr": round(cr_val, 2),
-                "po": stat["po"],
-                "po_after_discount": round(po_after_discount, 2),
-                "revenue": revenue,
+                "po": po_value,
+                "po_after_discount": po_after_discount,
+                "revenue": po_after_discount,
+                "currency": currency_value,
+                "currency_source": currency_source_value,
+                "currency_groups": currency_groups,
                 "adv_po": adv_po,
                 "pub_po": pub_po,
                 "geo": geo
@@ -587,14 +769,57 @@ class ConversionService:
         # 按点击数量排序
         stats_list.sort(key=lambda x: x['click_count'], reverse=True)
 
+        # 从转化事实分组汇总币种财务金额，禁止按 Offer 当前配置币种归因。
+        currency_totals: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for stat in stats_dict.values():
+            for currency_key, bucket in stat["currency_amounts"].items():
+                target = currency_totals.setdefault(
+                    currency_key,
+                    {
+                        "currency": bucket["currency"],
+                        "currency_source": bucket["currency_source"],
+                        "conversion_count": 0,
+                        "total_po": Decimal("0"),
+                        "total_po_after_discount": Decimal("0"),
+                        "total_profit": Decimal("0"),
+                    },
+                )
+                target["conversion_count"] += bucket["conversion_count"]
+                target["total_po"] += bucket["po"]
+                target["total_po_after_discount"] += bucket["po_after_discount"]
+                target["total_profit"] += bucket["po"] - bucket["po_after_discount"]
+        currency_summaries = [
+            {
+                **value,
+                "total_po": format(value["total_po"], "f"),
+                "total_po_after_discount": format(value["total_po_after_discount"], "f"),
+                "total_profit": format(value["total_profit"], "f"),
+            }
+            for _, value in sorted(currency_totals.items())
+        ]
+        if (
+            len(currency_summaries) == 1
+            and currency_summaries[0]["currency"] != "LEGACY_UNKNOWN"
+            and currency_summaries[0]["currency_source"] != "legacy_unknown"
+        ):
+            only = currency_summaries[0]
+            summary_total_po = only["total_po"]
+            summary_total_po_after_discount = only["total_po_after_discount"]
+            summary_total_profit = only["total_profit"]
+        else:
+            summary_total_po = None
+            summary_total_po_after_discount = None
+            summary_total_profit = None
+
         # 返回最终的统计结果
         summary = {
             "total_clicks": total_clicks,
             "total_conversions": total_conversions,
             "cr": round(cr, 2),
-            "total_po": round(total_po, 2),
-            "total_po_after_discount": round(total_po_after_discount, 2),
-            "total_profit": round(total_profit, 2),
+            "total_po": summary_total_po,
+            "total_po_after_discount": summary_total_po_after_discount,
+            "total_profit": summary_total_profit,
+            "currency_summaries": currency_summaries,
             "conversion_cap": conversion_cap,
             "stats_list": stats_list,
             "start_date": start_date or (start_datetime.strftime("%Y-%m-%d")),
@@ -732,6 +957,8 @@ class ConversionService:
         conversion_query = (
             select(
                 Click.offer_id,
+                PostbackConversion.currency,
+                PostbackConversion.currency_source,
                 func.count(PostbackConversion.id).label('conversion_count'),
                 func.sum(PostbackConversion.payout).label('total_po')
             )
@@ -765,16 +992,24 @@ class ConversionService:
                 Click.publisher_id.in_(client_publisher_ids)
             )
 
-        # 按offer_id分组
-        conversion_query = conversion_query.group_by(Click.offer_id)
+        # 金额按转化记录自身币种和来源分组；conversion_count 后续按 Offer 汇总，避免拆分金额重复点击数。
+        conversion_query = conversion_query.group_by(
+            Click.offer_id,
+            PostbackConversion.currency,
+            PostbackConversion.currency_source,
+        )
         conversion_result = await self.db.execute(conversion_query)
-        # 构建转化统计映射
+        grouped_rows = {}
+        for row in conversion_result.all():
+            grouped_rows.setdefault(row.offer_id, []).append((
+                row.currency,
+                row.currency_source,
+                row.conversion_count,
+                row.total_po,
+            ))
         conversion_map = {
-            row.offer_id: {
-                'count': row.conversion_count or 0,
-                'po': float(row.total_po) if row.total_po else 0.0
-            }
-            for row in conversion_result.all()
+            offer_id_value: _build_offer_currency_breakdown(rows)
+            for offer_id_value, rows in grouped_rows.items()
         }
 
         # 构建响应数据
@@ -783,9 +1018,12 @@ class ConversionService:
             # 获取点击数量
             click_count = click_map.get(offer.id, 0)
             # 获取转化数据
-            conversion_data = conversion_map.get(offer.id, {'count': 0, 'po': 0.0})
-            conversion_count = conversion_data['count']
-            po = conversion_data['po']
+            conversion_data = conversion_map.get(
+                offer.id,
+                {"count": 0, "po": None, "currency": None, "currency_groups": []},
+            )
+            conversion_count = conversion_data["count"]
+            po = conversion_data["po"]
 
             # 计算转化率
             cr = (conversion_count / click_count * 100) if click_count > 0 else 0.0
@@ -797,7 +1035,9 @@ class ConversionService:
                 "click_count": click_count,
                 "conversion_count": conversion_count,
                 "cr": round(cr, 2),
-                "po": po
+                "po": po,
+                "currency": conversion_data["currency"],
+                "currency_breakdown": conversion_data["currency_groups"],
             })
 
         # 按点击数量排序

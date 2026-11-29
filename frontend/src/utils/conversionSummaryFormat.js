@@ -88,6 +88,9 @@ export function exportConversionStatsCsv(statsList, isAdmin) {
     '上游单价',
     '下游单价',
     'GEO',
+    'Currency',
+    'Currency Source',
+    'Currency Breakdown',
   ];
   const csvData = [headers.map(toSafeCsvCell).join(',')];
   statsList.forEach((row) => {
@@ -100,12 +103,28 @@ export function exportConversionStatsCsv(statsList, isAdmin) {
         row.click_count ?? 0,
         row.conversion_count ?? 0,
         `${row.cr ?? 0}%`,
-        isAdmin ? (row.po ?? 0).toFixed(2) : '',
-        (row.po_after_discount ?? 0).toFixed(2),
-        isAdmin ? (row.po ? (row.po - (row.po_after_discount ?? 0)).toFixed(2) : '0.00') : '',
-        isAdmin ? (row.adv_po ?? 0).toFixed(2) : '',
-        (row.pub_po ?? 0).toFixed(2),
+        // 后端 Decimal 金额以字符串传输；不能直接调用字符串的 toFixed()。
+        isAdmin ? (row.po ?? '') : '',
+        row.po_after_discount ?? '',
+        isAdmin && row.po != null && row.po_after_discount != null
+          ? (Number(row.po) - Number(row.po_after_discount)).toFixed(2)
+          : '',
+        isAdmin ? (row.adv_po ?? '') : '',
+        row.pub_po ?? '',
         row.geo ?? '',
+        row.currency ?? '',
+        row.currency_source ?? '',
+        (row.currency_groups || []).length > 1
+          ? row.currency_groups.map((group) => {
+            const details = [
+              `${group.currency || 'LEGACY_UNKNOWN'}/${group.currency_source || 'legacy_unknown'}`,
+              `count=${group.conversion_count ?? 0}`,
+            ];
+            if (isAdmin && group.po != null) details.push(`PO=${group.po}`);
+            if (group.po_after_discount != null) details.push(`Pub=${group.po_after_discount}`);
+            return details.join(' ');
+          }).join('; ')
+          : '',
       ].map((value, index) => toSafeCsvCell(value, [1, 2, 3, 12].includes(index))).join(','),
     );
   });
