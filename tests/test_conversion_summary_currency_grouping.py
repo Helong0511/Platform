@@ -114,3 +114,52 @@ def test_client_conversion_summary_hides_upstream_and_profit_totals_per_currency
     assert summary["stats_list"] == [
         {"currency": "EUR", "po_after_discount": 15.0, "publisher_name": "publisher"}
     ]
+
+
+def test_client_conversion_summary_hides_upstream_amounts_in_nested_currency_groups():
+    summary = _sanitize_conversion_summary_for_client(
+        {
+            "stats_list": [
+                {
+                    "currency": None,
+                    "po": None,
+                    "po_after_discount": "8.50",
+                    "currency_groups": [
+                        {
+                            "currency": "USD",
+                            "currency_source": "postback_explicit",
+                            "po": "10.00",
+                            "po_after_discount": "8.50",
+                            "conversion_count": 1,
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+    assert summary["stats_list"][0]["currency_groups"] == [
+        {
+            "currency": "USD",
+            "currency_source": "postback_explicit",
+            "po_after_discount": "8.50",
+            "conversion_count": 1,
+        }
+    ]
+
+
+def test_conversion_summary_does_not_publish_single_legacy_unknown_currency_as_usd():
+    from decimal import Decimal
+
+    summaries = _build_currency_summaries(
+        [
+            {
+                "currency": "LEGACY_UNKNOWN",
+                "currency_source": "legacy_unknown",
+                "conversion_count": 1,
+                "po": Decimal("10.00"),
+                "po_after_discount": Decimal("8.00"),
+            }
+        ]
+    )
+    assert summaries[0]["currency"] == "LEGACY_UNKNOWN"
+    assert summaries[0]["currency_source"] == "legacy_unknown"
