@@ -208,10 +208,13 @@ class DiscountChecker:
                             deduction_reason="postback_volume_deduction",
                         )
                     except Exception as log_exc:
-                        # DB 扣量审计日志是财务凭证；Redis fail-open 不能吞掉持久化失败。
-                        logger.error("记录扣量日志失败，回滚本次 Postback：%s", log_exc)
+                        # 扣量审计日志是财务凭证；失败时 fail-closed，且不向日志暴露异常正文。
+                        logger.error(
+                            "记录扣量日志失败，拒绝提交本次 Postback：error_type=%s",
+                            type(log_exc).__name__,
+                        )
                         raise DeductionProcessingError(
-                            f"记录扣量日志失败: {log_exc}"
+                            f"记录扣量日志失败: {type(log_exc).__name__}"
                         ) from log_exc
                     logger.info(
                         "转化扣量命中：offer_id=%s publisher_id=%s，跳过入库与转发",
@@ -233,10 +236,13 @@ class DiscountChecker:
                                 deduction_reason="postback_amount_deduction",
                             )
                         except Exception as log_exc:
-                            # DB 扣金额日志是财务凭证；持久化失败必须回滚并重试。
-                            logger.error("记录扣金额日志失败，回滚本次 Postback：%s", log_exc)
+                            # 扣金额日志同样是财务凭证；失败时 fail-closed，且不暴露异常正文。
+                            logger.error(
+                                "记录扣金额日志失败，拒绝提交本次 Postback：error_type=%s",
+                                type(log_exc).__name__,
+                            )
                             raise DeductionProcessingError(
-                                f"记录扣金额日志失败: {log_exc}"
+                                f"记录扣金额日志失败: {type(log_exc).__name__}"
                             ) from log_exc
         except DeductionScopeLockError as exc:
             # scope 锁不可用时绝不能按 DEDUCTION_FAIL_OPEN 当作“无配置”继续处理。
