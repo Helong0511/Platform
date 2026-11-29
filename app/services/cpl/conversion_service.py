@@ -35,6 +35,45 @@ def _exclusive_end_datetime(end_date: str) -> datetime:
     """把包含式结束日期转换为次日零点的排他上界。"""
     return parse_date_to_app_timezone(end_date, is_end_date=False) + timedelta(days=1)
 
+
+def _apply_currency_bucket_cap(currency_amounts: Dict[Tuple[str, str], Dict[str, Any]], max_count: int) -> int:
+    """按最大余数法分配 Cap，保证各币种分组计数之和严格等于裁剪后的总数。"""
+    buckets = list(currency_amounts.items())
+    total_count = sum(max(0, int(bucket.get("conversion_count") or 0)) for _, bucket in buckets)
+    cap = max(0, int(max_count))
+    if total_count <= cap:
+        return total_count
+    if total_count == 0 or not buckets:
+        return 0
+
+    allocations = []
+    allocated = 0
+    for key, bucket in buckets:
+        count = max(0, int(bucket.get("conversion_count") or 0))
+        quotient, remainder = divmod(count * cap, total_count)
+        allocations.append([key, bucket, quotient, remainder])
+        allocated += quotient
+
+    # 最大余数优先；余数相同时按币种/来源稳定排序，确保结果可复现。
+    remaining = cap - allocated
+    allocations.sort(
+        key=lambda item: (
+            -item[3],
+            str(item[0][0]).upper(),
+            str(item[0][1]),
+        )
+    )
+    for index in range(remaining):
+        allocations[index][2] += 1
+
+    revenue_ratio = Decimal(cap) / Decimal(total_count)
+    final_count = 0
+    for _, bucket, allocated_count, _ in allocations:
+        bucket["conversion_count"] = allocated_count
+        bucket["po_after_discount"] *= revenue_ratio
+        final_count += allocated_count
+    return final_count
+
 # 客户不可见的上游金额与广告主字段（文档约定仅管理员可见）
 _CLIENT_HIDDEN_SUMMARY_TOTAL_KEYS = frozenset({"total_po", "total_profit"})
 _CLIENT_HIDDEN_STATS_KEYS = frozenset({
@@ -638,12 +677,11 @@ class ConversionService:
                             adjustment_ratio = max_conversions / stat["conversion_count"]
                             # 调整转化数
                             stat["conversion_count"] = max_conversions
-                            # 对各币种/来源分组分别应用相同的数量裁剪比例。
-                            for currency_bucket in stat["currency_amounts"].values():
-                                currency_bucket["conversion_count"] = int(
-                                    currency_bucket["conversion_count"] * adjustment_ratio
-                                )
-                                currency_bucket["po_after_discount"] *= Decimal(str(adjustment_ratio))
+                            # 最大余数分配确保币种分组计数之和与行级 Cap 完全一致。
+                            _apply_currency_bucket_cap(
+                                stat["currency_amounts"],
+                                max_conversions,
+                            )
                             # 重新计算CR
                             if stat["click_count"] > 0:
                                 cr_val = (stat["conversion_count"] / stat["click_count"] * 100)
