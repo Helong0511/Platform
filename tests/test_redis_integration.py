@@ -147,6 +147,50 @@ async def test_real_redis_claim_pending_batch_and_decrement_acknowledged_counter
 
 
 @pytest.mark.asyncio
+async def test_real_redis_short_link_sync_lock_contention_is_explicit_skip(monkeypatch):
+    """真实 Redis 持有全局刷盘锁时，任务必须跳过且不能触碰数据库。"""
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    lock_key = f"{counter.SYNC_LOCK_PREFIX}global"
+    owner_token = f"ci-owner-{uuid.uuid4().hex}"
+
+    async def fake_get_redis_client():
+        return redis
+
+    def unexpected_db_session():
+        raise AssertionError("lock contention must not create or access a DB session")
+
+    monkeypatch.setattr(counter, "get_redis_client", fake_get_redis_client)
+    monkeypatch.setattr(counter, "AsyncSessionLocal", unexpected_db_session)
+
+    try:
+        assert await redis.ping() is True
+        acquired = await redis.set(
+            lock_key, owner_token, nx=True, ex=counter.SYNC_LOCK_TIMEOUT
+        )
+        assert acquired is True
+
+        result = await counter.sync_click_counts_to_db(object())
+
+        assert isinstance(result, counter.ClickCounterSyncSkipped)
+        assert result.reason == "lock_contended"
+        assert result == 0
+        assert await redis.get(lock_key) == owner_token
+    finally:
+        await redis.eval(
+            """
+            if redis.call("get", KEYS[1]) == ARGV[1] then
+                return redis.call("del", KEYS[1])
+            end
+            return 0
+            """,
+            1,
+            lock_key,
+            owner_token,
+        )
+        await redis.aclose()
+
+
+@pytest.mark.asyncio
 async def test_real_redis_distributed_lock_release_is_atomic_and_owner_scoped():
     """旧锁释放不能删除同 key 上由新请求持有的锁。"""
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
