@@ -295,3 +295,67 @@ async def test_mysql_runtime_budget_cancels_slow_batch_and_rolls_back(monkeypatc
     finally:
         await _drop_table(engine)
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_mysql_cleanup_preserves_exact_cutoff_boundary(monkeypatch):
+    """created_at 恰好等于 cutoff 的行必须保留，只删除严格早于 cutoff 的行。"""
+    engine = _engine()
+    now = datetime(2026, 11, 23, 12, 0, 0)
+    cutoff = now - timedelta(days=30)
+    monkeypatch.setattr(cleanup, "get_app_now_naive", lambda: now)
+    try:
+        await _reset_table(engine, [
+            {"request_path": "/strictly-old", "created_at": cutoff - timedelta(microseconds=1)},
+            {"request_path": "/exact-cutoff", "created_at": cutoff},
+            {"request_path": "/newer", "created_at": cutoff + timedelta(microseconds=1)},
+        ])
+        factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with factory() as db:
+            result = await cleanup.cleanup_sensitive_path_probe_logs(
+                retention_days=30,
+                db=db,
+                batch_size=10,
+                max_batches=10,
+                max_runtime_seconds=20,
+            )
+
+        assert result["deleted_count"] == 1
+        assert result["complete"] is True
+        async with engine.connect() as connection:
+            remaining = (
+                await connection.execute(
+                    text("SELECT request_path FROM sensitive_path_probe_logs ORDER BY id")
+                )
+            ).scalars().all()
+        assert remaining == ["/exact-cutoff", "/newer"]
+    finally:
+        await _drop_table(engine)
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_mysql_cleanup_empty_table_is_complete(monkeypatch):
+    """空表应在 MySQL 锁定读返回空结果后明确报告完整完成。"""
+    engine = _engine()
+    now = datetime(2026, 11, 23, 12, 0, 0)
+    monkeypatch.setattr(cleanup, "get_app_now_naive", lambda: now)
+    try:
+        await _reset_table(engine, [])
+        factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with factory() as db:
+            result = await cleanup.cleanup_sensitive_path_probe_logs(
+                retention_days=30,
+                db=db,
+                batch_size=10,
+                max_batches=10,
+                max_runtime_seconds=20,
+            )
+
+        assert result["deleted_count"] == 0
+        assert result["batch_count"] == 0
+        assert result["complete"] is True
+        assert result["remaining_possible"] is False
+    finally:
+        await _drop_table(engine)
+        await engine.dispose()
