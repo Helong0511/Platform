@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import os
 import uuid
@@ -16,6 +17,7 @@ from redis.asyncio import Redis
 
 from app.core import short_link_click_counter as counter
 from app.core.cap.redis_counter import RedisCapManager
+from app.core.postback.notifier import _enqueue_notification_with_limit
 from app.core.infrastructure.cache_advanced import DistributedLock
 
 
@@ -432,4 +434,43 @@ async def test_real_redis_telegram_shared_backoff_ttl_never_shrinks():
         assert await redis.pttl(key) >= 179_000
     finally:
         await redis.delete(key)
+        await redis.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("frequency", "ttl_seconds"), [("hourly", 7200), ("daily", 172800)])
+async def test_real_redis_notification_queue_capacity_is_atomic(frequency, ttl_seconds):
+    """并发入队竞争最后容量槽位时不得超过上限，且入队与 TTL 同步原子提交。"""
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    queue_key = f"ci:notification-queue:{frequency}:{uuid.uuid4().hex}"
+    max_size = 7
+    try:
+        assert await redis.ping() is True
+        results = await asyncio.gather(*(
+            _enqueue_notification_with_limit(
+                redis,
+                queue_key,
+                f'{{"notification_id":{index}}}',
+                ttl_seconds,
+                max_size=max_size,
+            )
+            for index in range(32)
+        ))
+
+        assert sum(result > 0 for result in results) == max_size
+        assert sum(result == 0 for result in results) == 32 - max_size
+        assert await redis.llen(queue_key) == max_size
+        assert await redis.ttl(queue_key) > ttl_seconds - 5
+        assert await redis.ttl(queue_key) <= ttl_seconds
+
+        # 容量已满时拒绝写入，不得改变已有列表长度或内容。
+        before = await redis.lrange(queue_key, 0, -1)
+        rejected = await _enqueue_notification_with_limit(
+            redis, queue_key, '{"notification_id":"overflow"}',
+            ttl_seconds, max_size=max_size,
+        )
+        assert rejected == 0
+        assert await redis.lrange(queue_key, 0, -1) == before
+    finally:
+        await redis.delete(queue_key)
         await redis.aclose()
