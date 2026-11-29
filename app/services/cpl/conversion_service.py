@@ -449,8 +449,13 @@ class ConversionService:
                 }
 
             # 使用转化事实中的币种和来源，禁止回退到当前 Offer 配置币种。
-            currency_value = str(currency_val or "legacy_unknown").strip().upper() or "legacy_unknown"
             currency_source = str(currency_source_val or "legacy_unknown").strip() or "legacy_unknown"
+            # legacy_unknown 的结构默认 USD 不是可信事实币种，统一归入未知组。
+            currency_value = (
+                "LEGACY_UNKNOWN"
+                if currency_source == "legacy_unknown"
+                else (str(currency_val or "legacy_unknown").strip().upper() or "legacy_unknown")
+            )
             currency_key = (currency_value, currency_source)
             po_original_val = total_po_original_val if isinstance(total_po_original_val, Decimal) else Decimal(str(total_po_original_val or 0))
             po_discounted_val = total_po_discounted_val if isinstance(total_po_discounted_val, Decimal) else Decimal(str(total_po_discounted_val or 0))
@@ -660,7 +665,7 @@ class ConversionService:
 
             # 计算收益：收益 = conversion_count * PO(扣减后的)
             # po_after_discount 已经是所有转化的总PO扣减后，所以收益 = po_after_discount
-            revenue = round(po_after_discount, 2) if stat["conversion_count"] > 0 else 0.0
+            revenue = po_after_discount if stat["conversion_count"] > 0 else None
 
             # 获取Adv PO（上游给的单价，即Offer.payout）
             adv_po = float(offer.payout) if offer and offer.payout is not None else None
@@ -730,7 +735,11 @@ class ConversionService:
             }
             for _, value in sorted(currency_totals.items())
         ]
-        if len(currency_summaries) == 1:
+        if (
+            len(currency_summaries) == 1
+            and currency_summaries[0]["currency"] != "LEGACY_UNKNOWN"
+            and currency_summaries[0]["currency_source"] != "legacy_unknown"
+        ):
             only = currency_summaries[0]
             summary_total_po = only["total_po"]
             summary_total_po_after_discount = only["total_po_after_discount"]
