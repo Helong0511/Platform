@@ -4,6 +4,10 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.core.postback.notifier import PostbackNotifier
+from app.core.telegram.message_sender import (
+    MAX_RATE_LIMIT_WAIT,
+    estimate_telegram_send_timeout_seconds,
+)
 from app.scheduler_module import notification_summary_consumer as consumer
 from app.scheduler_module.notification_queue import ClaimedNotification
 from app.services.telegram_notification_service import TelegramNotificationService
@@ -31,6 +35,15 @@ class _Database:
 
     async def execute(self, _statement):
         return _Result(next(self.values))
+
+
+def test_batch_send_lease_covers_telegram_wait_and_retry_budget():
+    required_seconds = (
+        2 * MAX_RATE_LIMIT_WAIT
+        + estimate_telegram_send_timeout_seconds()
+        + 120
+    )
+    assert consumer._NOTIFICATION_LEASE_SECONDS >= required_seconds
 
 
 @pytest.mark.parametrize(
