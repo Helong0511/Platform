@@ -105,7 +105,7 @@ async def claim_notification(
     current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
     envelope = await redis_client.eval(
         _CLAIM_LUA,
-        2,
+        3,
         queue_key,
         processing_key(queue_key),
         f"{queue_key}:claim_sequence",
