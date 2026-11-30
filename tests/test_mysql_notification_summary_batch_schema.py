@@ -16,6 +16,7 @@ from app.models.postback import NotificationSummaryBatch
 HOST = os.getenv("MYSQL_INTEGRATION_HOST")
 DATABASE = os.getenv("MYSQL_INTEGRATION_DATABASE", "platform_ci")
 
+
 def _is_loopback_host(host: str | None) -> bool:
     if not host:
         return False
@@ -26,31 +27,15 @@ def _is_loopback_host(host: str | None) -> bool:
     except ValueError:
         return False
 
-OST = os.getenv("MYSQL_INTEGRATION_HOST")
-DATABASE = os.getenv("MYSQL_INTEGRATION_DATABASE", "platform_ci")
+
 _SAFE_MYSQL_CI = (
     os.getenv("UNIT_TEST") == "1"
     and os.getenv("GITHUB_ACTIONS") == "true"
     and os.getenv("MYSQL_INTEGRATION_ALLOW_DESTRUCTIVE_TESTS") == "1"
-    and HOST
+    and bool(HOST)
     and DATABASE == "platform_ci"
-    and (
-        HOST.strip().lower() == "localhost"
-        or _is_loopback_host(HOST)
-    )
+    and _is_loopback_host(HOST)
 )
-
-
-def _is_loopback_host(host: str | None) -> bool:
-    if not host:
-        return False
-    if host.strip().lower() == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host.strip()).is_loopback
-    except ValueError:
-        return False
-
 
 if (
     os.getenv("GITHUB_ACTIONS") == "true"
