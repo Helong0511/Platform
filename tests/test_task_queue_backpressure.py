@@ -168,3 +168,41 @@ async def test_invalid_task_callable_is_recorded_as_failure(monkeypatch):
     assert failures == [("invalid", "TypeError")]
     assert status["current_running"] == 0
     assert status["running_tasks"] == []
+
+
+
+@pytest.mark.asyncio
+async def test_scheduler_shutdown_fails_closed_when_task_queue_does_not_drain(monkeypatch):
+    """排空超时必须向 lifespan 传播失败，不能伪报正常关闭。"""
+    from app.scheduler_module import scheduler as scheduler_module
+
+    class _Queue:
+        async def stop_accepting(self):
+            return None
+
+        async def wait_for_completion(self, timeout=None):
+            raise asyncio.TimeoutError
+
+        async def get_queue_status(self):
+            return {
+                "current_running": 1,
+                "queue_length": 1,
+                "running_tasks": ["blocked"],
+                "queued_tasks": ["pending"],
+            }
+
+    class _Scheduler:
+        running = False
+
+    monkeypatch.setattr(scheduler_module, "mark_scheduler_shutting_down", lambda: None)
+    monkeypatch.setattr(scheduler_module, "get_task_queue", lambda: _Queue())
+    monkeypatch.setattr(scheduler_module, "get_scheduler", lambda: _Scheduler())
+    monkeypatch.setattr(
+        scheduler_module.settings,
+        "SCHEDULED_TASK_SHUTDOWN_TIMEOUT_SECONDS",
+        0,
+        raising=False,
+    )
+
+    with pytest.raises(RuntimeError, match="必须保留任务依赖"):
+        await scheduler_module.shutdown_scheduler()
