@@ -24,10 +24,6 @@ CREATE TABLE IF NOT EXISTS notification_summary_batches (
     KEY idx_notification_summary_status_lease (status, lease_expires_at, id),
     KEY idx_notification_summary_client_created (client_id, created_at, id),
     KEY idx_notification_summary_product_created (product_id, created_at, id),
-    CONSTRAINT fk_notification_summary_client
-        FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE SET NULL,
-    CONSTRAINT fk_notification_summary_product
-        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
     CONSTRAINT chk_notification_summary_frequency
         CHECK (frequency IN ('hourly', 'daily')),
     CONSTRAINT chk_notification_summary_status
