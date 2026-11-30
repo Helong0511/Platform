@@ -382,16 +382,22 @@ async def process_notification_summary_frequency(
         )
         return result
 
-    remaining_consumer_claim_budget = _MAX_CLAIMS_PER_CONSUMER_PASS
+    # 将全局预算公平分配给本页队列，避免 SCAN 在单页完成并回绕时总是只处理排序靠前的队列。
+    queue_claim_budget = (
+        min(
+            _MAX_CLAIMS_PER_QUEUE_PASS,
+            max(1, _MAX_CLAIMS_PER_CONSUMER_PASS // len(queue_keys)),
+        )
+        if queue_keys
+        else 0
+    )
     for queue_key in queue_keys:
-        if remaining_consumer_claim_budget <= 0:
-            break
         try:
             client_id_text = queue_key.rsplit(":", 1)[-1]
             if not client_id_text.isdigit() or int(client_id_text) <= 0:
                 # unknown/格式异常队列也要领取并死信，不能静默留在队列中。
                 # 异常队列也必须遵守单轮处理上限，避免持续写入时无限占用调度 Worker。
-                for _ in range(min(_MAX_CLAIMS_PER_QUEUE_PASS, remaining_consumer_claim_budget)):
+                for _ in range(queue_claim_budget):
                     reclaimed = await reclaim_expired_notifications(
                         redis_client, queue_key, limit=_MAX_CLAIMS_PER_QUEUE_PASS
                     )
@@ -405,7 +411,6 @@ async def process_notification_summary_frequency(
                     await dead_letter_notification(
                         redis_client, queue_key, claim, reason="invalid_client_queue_key"
                     )
-                    remaining_consumer_claim_budget -= 1
                 result["errors"].append(f"无效客户队列已转死信: queue_key={queue_key}")
                 continue
 
@@ -414,10 +419,7 @@ async def process_notification_summary_frequency(
 
             # 整个队列在本次消费者调用中有总量上限；不能只限制单个批次，
             # 否则持续有新消息进入时，下面的循环仍可能无限占用调度 Worker。
-            remaining_claim_budget = min(
-                _MAX_CLAIMS_PER_QUEUE_PASS,
-                remaining_consumer_claim_budget,
-            )
+            remaining_claim_budget = queue_claim_budget
             while remaining_claim_budget > 0:
                 # processing 租约到期后先回收到主队列；单次 Lua 回收也有界。
                 await reclaim_expired_notifications(
@@ -432,7 +434,6 @@ async def process_notification_summary_frequency(
                         break
                     claims.append(claim)
                 remaining_claim_budget -= len(claims)
-                remaining_consumer_claim_budget -= len(claims)
                 if not claims:
                     # 本轮已尝试回收并领取；没有拿到工作就交给下一次调度，避免空转。
                     break
