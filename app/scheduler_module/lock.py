@@ -207,9 +207,13 @@ def _resolve_stale_running_lock(
         )
         return False
 
-    logger.warning("任务 %s 状态异常（is_running=True 但无 last_run_time），释放锁", task_name)
-    task_record.is_running = False
-    return True
+    # 时间戳缺失时无法证明旧 Worker 已退出；自动清锁会允许并行副作用。
+    # 保守拒绝抢占，交由运维核验并修复异常记录。
+    logger.error(
+        "任务 %s 锁状态不完整（is_running=True 但无 last_run_time），拒绝自动回收",
+        task_name,
+    )
+    return False
 
 
 def _claim_task_lock(task_record: ScheduledTask, *, now: datetime) -> None:
