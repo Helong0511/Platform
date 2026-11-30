@@ -9,6 +9,8 @@ import logging
 from app.core.telegram_utils import mask_telegram_chat_id
 import re
 
+from sqlalchemy import func, or_
+
 logger = logging.getLogger(__name__)
 
 from app.core.utils import get_app_now_naive
@@ -282,12 +284,21 @@ def process_pending_conversion(
 
                 # 与 PostbackPendingService 保持一致：批准前检查正式记录，防止 Telegram
                 # 回调路径绕过幂等保护重复创建同一转化。
+                event_identity = PostbackConversion.event_name == event_name
+                if event_name == "default":
+                    # 历史正式转化可能仍是 NULL/空白；MySQL UNIQUE 对 NULL 不互斥，
+                    # 因此审批路径也必须与通用重复检测器采用相同的兼容查询。
+                    event_identity = or_(
+                        event_identity,
+                        PostbackConversion.event_name.is_(None),
+                        func.trim(PostbackConversion.event_name) == "",
+                    )
                 existing_conversion_id = db.execute(
                     sync_select(PostbackConversion.id)
                     .where(
                         PostbackConversion.platform == pending.platform,
                         PostbackConversion.conversion_id == pending.conversion_id,
-                        PostbackConversion.event_name == event_name,
+                        event_identity,
                     )
                     .limit(1)
                 ).scalar_one_or_none()
