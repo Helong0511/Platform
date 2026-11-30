@@ -136,9 +136,9 @@ async def test_product_group_persists_batch_and_acks_before_external_send(
         result=result,
     )
 
-    assert events.index("persist_batch") < events.index("ack")
-    assert events.index("ack") < events.index("mark_sending")
-    assert events.index("mark_sending") < events.index("telegram_send")
+    assert events.index("persist_batch") < events.index("mark_sending")
+    assert events.index("mark_sending") < events.index("ack")
+    assert events.index("ack") < events.index("telegram_send")
     assert events[-1] == ("mark_sent" if send_result else "mark_unknown")
     assert result["sent_notifications"] == (1 if send_result else 0)
     assert batch.status == "pending"
