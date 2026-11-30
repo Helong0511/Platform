@@ -78,7 +78,7 @@ async def test_fallback_notification_does_not_send_when_conversion_missing(monke
 @pytest.mark.asyncio
 async def test_fallback_notification_task_is_tracked_until_completion(monkeypatch):
     started = asyncio.Event()
-    release = __import__("asyncio").Event()
+    release = asyncio.Event()
 
     async def _send(**kwargs):
         started.set()
