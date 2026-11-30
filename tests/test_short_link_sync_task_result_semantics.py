@@ -201,3 +201,34 @@ async def test_click_queue_task_marks_ack_failure_and_reraises(monkeypatch):
     assert recorded == [
         (short_link_tasks.TASK_PROCESS_QUEUE, "执行失败: RuntimeError")
     ]
+
+
+@pytest.mark.asyncio
+async def test_click_queue_task_fails_when_processing_queue_is_not_drained(monkeypatch):
+    recorded = []
+
+    async def process_queue():
+        return {
+            "processed": 1,
+            "inserted": 1,
+            "deduplicated": 0,
+            "failed": 0,
+            "ack_failed": 0,
+            "queue_remaining": 0,
+            "processing_remaining": 1,
+            "dead_letter": 0,
+        }
+
+    monkeypatch.setattr(short_link_tasks, "process_clicks_queue", process_queue)
+    monkeypatch.setattr(
+        short_link_tasks,
+        "set_task_result",
+        lambda name, result: recorded.append((name, result)),
+    )
+
+    with pytest.raises(RuntimeError, match="处理中残留=1"):
+        await short_link_tasks.process_clicks_queue_task()
+
+    assert recorded == [
+        (short_link_tasks.TASK_PROCESS_QUEUE, "执行失败: RuntimeError")
+    ]
