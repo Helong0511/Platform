@@ -7,7 +7,6 @@ queue key 派生的旁路 key，不改变既有生产者入队协议。
 from __future__ import annotations
 
 import json
-import time
 import uuid
 from dataclasses import dataclass
 from typing import Optional
@@ -18,9 +17,17 @@ local payload = redis.call('RPOP', KEYS[1])
 if not payload then
     return nil
 end
+local now_ms
+if ARGV[3] and ARGV[3] ~= '' then
+    now_ms = tonumber(ARGV[3]) -- 仅供确定性测试；生产调用使用 Redis 服务端时钟。
+else
+    local redis_time = redis.call('TIME')
+    now_ms = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+end
+local lease_expires_at_ms = now_ms + tonumber(ARGV[2]) * 1000
 local sequence = redis.call('INCR', KEYS[3])
 local envelope = cjson.encode({id = ARGV[1], payload = payload, sequence = sequence})
-redis.call('ZADD', KEYS[2], tonumber(ARGV[2]), envelope)
+redis.call('ZADD', KEYS[2], lease_expires_at_ms, envelope)
 return envelope
 """
 
@@ -29,11 +36,18 @@ return redis.call('ZREM', KEYS[1], ARGV[1])
 """
 
 _EXTEND_LEASE_LUA = """
-if redis.call('ZSCORE', KEYS[1], ARGV[1]) then
-    redis.call('ZADD', KEYS[1], tonumber(ARGV[2]), ARGV[1])
-    return 1
+if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then
+    return 0
 end
-return 0
+local now_ms
+if ARGV[3] and ARGV[3] ~= '' then
+    now_ms = tonumber(ARGV[3]) -- 仅供确定性测试；生产调用使用 Redis 服务端时钟。
+else
+    local redis_time = redis.call('TIME')
+    now_ms = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+end
+redis.call('ZADD', KEYS[1], now_ms + tonumber(ARGV[2]) * 1000, ARGV[1])
+return 1
 """
 
 _DEAD_LETTER_LUA = """
@@ -41,12 +55,19 @@ local removed = redis.call('ZREM', KEYS[1], ARGV[1])
 if removed == 0 then
     return 0
 end
+local now_ms
+if ARGV[3] and ARGV[3] ~= '' then
+    now_ms = tonumber(ARGV[3]) -- 仅供确定性测试；生产调用使用 Redis 服务端时钟。
+else
+    local redis_time = redis.call('TIME')
+    now_ms = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+end
 local envelope = cjson.decode(ARGV[1])
 local dead = cjson.encode({
     id = envelope.id,
     payload = envelope.payload,
     reason = ARGV[2],
-    failed_at_ms = tonumber(ARGV[3])
+    failed_at_ms = now_ms
 })
 redis.call('LPUSH', KEYS[2], dead)
 redis.call('LTRIM', KEYS[2], 0, tonumber(ARGV[4]) - 1)
@@ -54,8 +75,15 @@ return 1
 """
 
 _RECLAIM_EXPIRED_LUA = """
+local now_ms
+if ARGV[1] and ARGV[1] ~= '' then
+    now_ms = tonumber(ARGV[1]) -- 仅供确定性测试；生产调用使用 Redis 服务端时钟。
+else
+    local redis_time = redis.call('TIME')
+    now_ms = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+end
 local expired = redis.call(
-    'ZRANGEBYSCORE', KEYS[2], '-inf', tonumber(ARGV[1]),
+    'ZRANGEBYSCORE', KEYS[2], '-inf', now_ms,
     'LIMIT', 0, tonumber(ARGV[2])
 )
 -- ZSET score 是租约截止时间；按原始领取序号倒序 RPUSH，恢复 FIFO。
@@ -102,7 +130,7 @@ async def claim_notification(
     if lease_seconds <= 0:
         raise ValueError("lease_seconds 必须大于 0")
     token = delivery_id or uuid.uuid4().hex
-    current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    test_clock_ms = "" if now_ms is None else int(now_ms)
     envelope = await redis_client.eval(
         _CLAIM_LUA,
         3,
@@ -110,7 +138,8 @@ async def claim_notification(
         processing_key(queue_key),
         f"{queue_key}:claim_sequence",
         token,
-        current_ms + lease_seconds * 1000,
+        lease_seconds,
+        test_clock_ms,
     )
     if envelope is None:
         return None
@@ -142,13 +171,14 @@ async def extend_notification_lease(
 ) -> bool:
     if lease_seconds <= 0:
         raise ValueError("lease_seconds 必须大于 0")
-    current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    test_clock_ms = "" if now_ms is None else int(now_ms)
     result = await redis_client.eval(
         _EXTEND_LEASE_LUA,
         1,
         processing_key(queue_key),
         claim.envelope,
-        current_ms + lease_seconds * 1000,
+        lease_seconds,
+        test_clock_ms,
     )
     return int(result) == 1
 
@@ -166,7 +196,7 @@ async def dead_letter_notification(
     if max_entries <= 0:
         raise ValueError("max_entries 必须大于 0")
     safe_reason = str(reason).strip()[:256] or "unspecified"
-    current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    test_clock_ms = "" if now_ms is None else int(now_ms)
     result = await redis_client.eval(
         _DEAD_LETTER_LUA,
         2,
@@ -174,7 +204,7 @@ async def dead_letter_notification(
         dead_letter_key(queue_key),
         claim.envelope,
         safe_reason,
-        current_ms,
+        test_clock_ms,
         max_entries,
     )
     return int(result) == 1
@@ -190,13 +220,13 @@ async def reclaim_expired_notifications(
     """原子回收过期租约，恢复至既有主队列的 FIFO 方向。"""
     if limit <= 0:
         raise ValueError("limit 必须大于 0")
-    current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    test_clock_ms = "" if now_ms is None else int(now_ms)
     result = await redis_client.eval(
         _RECLAIM_EXPIRED_LUA,
         2,
         queue_key,
         processing_key(queue_key),
-        current_ms,
+        test_clock_ms,
         limit,
     )
     return int(result)
