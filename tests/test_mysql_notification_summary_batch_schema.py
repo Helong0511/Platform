@@ -126,7 +126,7 @@ async def test_mysql_notification_summary_batch_enforces_unique_key_and_state_ch
 
 
 @pytest.mark.asyncio
-async def test_mysql_summary_batch_is_idempotent_and_send_state_is_fenced(monkeypatch):
+async def test_mysql_summary_batch_is_idempotent_and_send_state_is_fenced():
     engine = _engine()
     from datetime import datetime
 
@@ -220,7 +220,7 @@ async def test_mysql_summary_batch_is_idempotent_and_send_state_is_fenced(monkey
 
 
 @pytest.mark.asyncio
-async def test_mysql_expired_sending_batch_becomes_unknown_not_pending(monkeypatch):
+async def test_mysql_expired_sending_batch_becomes_unknown_not_pending():
     engine = _engine()
     from datetime import datetime, timedelta
 
@@ -248,11 +248,16 @@ async def test_mysql_expired_sending_batch_becomes_unknown_not_pending(monkeypat
             )
         assert token
 
-        monkeypatch.setattr(
-            batch_service,
-            "get_app_now_naive",
-            lambda: now + timedelta(seconds=6),
-        )
+        from sqlalchemy import update
+        from app.core.utils import get_app_now_sql_expression
+
+        async with factory() as db:
+            await db.execute(
+                update(NotificationSummaryBatch)
+                .where(NotificationSummaryBatch.id == batch_id)
+                .values(lease_expires_at=get_app_now_sql_expression(-10))
+            )
+            await db.commit()
         async with factory() as db:
             assert await batch_service.reconcile_expired_notification_summary_sends(db) == 1
             stored = await db.get(NotificationSummaryBatch, batch_id)
