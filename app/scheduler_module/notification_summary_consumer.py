@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.postback.notifier import PostbackNotifier
 from app.core.redis_client import get_redis_client
-from app.core.telegram_utils import truncate_message
+from app.core.telegram_utils import truncate_message, validate_chat_id
 from app.models.models import Client, Product
 from app.scheduler_module.notification_queue import (
     ClaimedNotification,
@@ -57,7 +57,11 @@ def _notification_time(value: Any) -> datetime | None:
     if not isinstance(value, str):
         raise ValueError("invalid_created_at")
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        # 统一转 UTC naive，避免历史队列中的带时区/不带时区时间混合比较报错。
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        return parsed
     except ValueError as exc:
         raise ValueError("invalid_created_at") from exc
 
@@ -319,14 +323,24 @@ async def process_notification_summary_frequency(
                         )
                         continue
 
+                    try:
+                        _decimal_amount(payload.get("payout"))
+                        _decimal_amount(payload.get("original_payout"))
+                        _notification_time(payload.get("created_at"))
+                    except ValueError:
+                        await dead_letter_notification(
+                            redis_client, queue_key, claim, reason="invalid_payload_field"
+                        )
+                        continue
+
                     product_id = payload.get("product_id")
                     chat_id = payload.get("telegram_chat_id")
-                    if not isinstance(product_id, int) or product_id <= 0:
+                    if type(product_id) is not int or product_id <= 0:
                         await dead_letter_notification(
                             redis_client, queue_key, claim, reason="invalid_product_id"
                         )
                         continue
-                    if not isinstance(chat_id, (str, int)) or not str(chat_id).strip():
+                    if not isinstance(chat_id, (str, int)) or not validate_chat_id(str(chat_id).strip()):
                         await dead_letter_notification(
                             redis_client, queue_key, claim, reason="missing_telegram_chat_id"
                         )
