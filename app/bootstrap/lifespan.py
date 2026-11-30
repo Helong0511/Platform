@@ -1111,9 +1111,9 @@ async def lifespan(app: FastAPI):
         try:
             # 只有确认任务队列排空后，才关闭任务可能依赖的 Redis 连接。
             await close_redis_client()
-    except asyncio.CancelledError:
-        # 应用关闭时任务被取消是正常的，不需要记录错误
-        logger.debug("Redis连接关闭时任务被取消（正常关闭流程）")
+        except asyncio.CancelledError:
+            # 应用关闭时任务被取消是正常的，不需要记录错误
+            logger.debug("Redis连接关闭时任务被取消（正常关闭流程）")
         except Exception as e:
             logger.warning(f"关闭Redis连接时出现错误: {e}")
 
@@ -1184,12 +1184,12 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             # 关闭时的错误不应该影响应用关闭流程
             logger.warning(f"关闭数据库连接池时出现错误: {e}")
-    finally:
-        logger.info("应用已关闭")
-        # 排空异步日志队列，减少优雅关闭时尾部日志丢失
-        try:
-            from app.core.log_queue import shutdown_log_queue
 
-            shutdown_log_queue(timeout_sec=2.0)
-        except Exception:
-            pass
+    logger.info("应用已关闭")
+    # 排空异步日志队列，减少优雅关闭时尾部日志丢失
+    try:
+        from app.core.log_queue import shutdown_log_queue
+
+        shutdown_log_queue(timeout_sec=2.0)
+    except Exception:
+        pass
