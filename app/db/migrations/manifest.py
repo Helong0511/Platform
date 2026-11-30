@@ -274,7 +274,7 @@ MIGRATION_MANIFEST: tuple[Migration, ...] = (
     Migration(
         revision="20261130_notification_summary_batches",
         path="sql/migrations/20261130_notification_summary_batches.sql",
-        sha256="5d72a0fc311c2a5ebcba811711e8b958394c67aa325c9d97a51201ab2122f519",
+        sha256="227fef050a894bb57a9a8436e89d4645330be4fd05a3758fa5c2bff7944469db",
         depends_on=("20261129_postback_payout_decimal_precision",),
     ),
 
