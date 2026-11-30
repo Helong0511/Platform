@@ -72,6 +72,58 @@ async def _send_fallback_notification_with_fresh_session(
         return False
 
 
+# 保留降级通知任务的强引用，避免请求结束后任务失去生命周期跟踪。
+_fallback_notification_tasks: set[asyncio.Task] = set()
+
+
+def _schedule_fallback_notification(
+    *,
+    conversion_id: int,
+    message: str,
+    telegram_chat_id: str,
+) -> asyncio.Task:
+    """登记降级通知后台任务，并消费完成结果，避免未检索异常。"""
+    task = asyncio.create_task(
+        _send_fallback_notification_with_fresh_session(
+            conversion_id=conversion_id,
+            message=message,
+            telegram_chat_id=telegram_chat_id,
+        ),
+        name=f"fallback-notification-{conversion_id}",
+    )
+    _fallback_notification_tasks.add(task)
+    logger.info(
+        "已登记降级通知后台任务：conversion_id=%s pending=%s",
+        conversion_id,
+        len(_fallback_notification_tasks),
+    )
+
+    def _on_done(completed: asyncio.Task) -> None:
+        _fallback_notification_tasks.discard(completed)
+        if completed.cancelled():
+            logger.warning(
+                "降级通知后台任务被取消：conversion_id=%s", conversion_id
+            )
+            return
+        try:
+            sent = completed.result()
+        except Exception as exc:
+            logger.error(
+                "降级通知后台任务异常：conversion_id=%s error_type=%s",
+                conversion_id,
+                type(exc).__name__,
+                exc_info=True,
+            )
+            return
+        if not sent:
+            logger.error("降级通知后台任务未发送成功：conversion_id=%s", conversion_id)
+        else:
+            logger.debug("降级通知后台任务完成：conversion_id=%s", conversion_id)
+
+    task.add_done_callback(_on_done)
+    return task
+
+
 NOTIFICATION_QUEUE_MAX_SIZE = 10000
 
 # 原子执行队列容量检查、LPUSH 与 TTL 更新，避免并发生产者越过硬容量上限。
@@ -313,12 +365,10 @@ class PostbackNotifier:
                                 f"conversion_id={conversion.id}, client_id={client.id if client else None}"
                             )
                             if 'telegram' in channels and telegram_chat_id:
-                                asyncio.create_task(
-                                    _send_fallback_notification_with_fresh_session(
-                                        conversion_id=conversion.id,
-                                        message=message,
-                                        telegram_chat_id=telegram_chat_id,
-                                    )
+                                _schedule_fallback_notification(
+                                    conversion_id=conversion.id,
+                                    message=message,
+                                    telegram_chat_id=telegram_chat_id,
                                 )
                             return  # 已降级为实时发送，直接返回
 
@@ -339,12 +389,10 @@ class PostbackNotifier:
                                 queue_key,
                             )
                             if 'telegram' in channels and telegram_chat_id:
-                                asyncio.create_task(
-                                    _send_fallback_notification_with_fresh_session(
-                                        conversion_id=conversion.id,
-                                        message=message,
-                                        telegram_chat_id=telegram_chat_id,
-                                    )
+                                _schedule_fallback_notification(
+                                    conversion_id=conversion.id,
+                                    message=message,
+                                    telegram_chat_id=telegram_chat_id,
                                 )
                             return
 
@@ -358,12 +406,10 @@ class PostbackNotifier:
                             f"Redis 不可用，降级为实时发送通知: conversion_id={conversion.id}"
                         )
                         if 'telegram' in channels and telegram_chat_id:
-                            asyncio.create_task(
-                                    _send_fallback_notification_with_fresh_session(
-                                        conversion_id=conversion.id,
-                                        message=message,
-                                        telegram_chat_id=telegram_chat_id,
-                                    )
+                            _schedule_fallback_notification(
+                                    conversion_id=conversion.id,
+                                    message=message,
+                                    telegram_chat_id=telegram_chat_id,
                                 )
                 except Exception as e:
                     # Redis 操作失败时，降级为实时发送
@@ -371,12 +417,10 @@ class PostbackNotifier:
                         f"将通知加入汇总队列失败，降级为实时发送：error_type={type(e).__name__}"
                     )
                     if 'telegram' in channels and telegram_chat_id:
-                        asyncio.create_task(
-                                    _send_fallback_notification_with_fresh_session(
-                                        conversion_id=conversion.id,
-                                        message=message,
-                                        telegram_chat_id=telegram_chat_id,
-                                    )
+                        _schedule_fallback_notification(
+                                    conversion_id=conversion.id,
+                                    message=message,
+                                    telegram_chat_id=telegram_chat_id,
                                 )
 
             # TODO: 支持其他渠道（email, sms, webhook）
