@@ -83,16 +83,32 @@ async def process_clicks_queue_task():
             logger.warning("点击队列处理存在失败/死信: %s", summary)
         elif result.get('processed', 0):
             logger.info("点击队列处理完成: %s", summary)
-        if result.get("failed", 0) or result.get("ack_failed", 0):
-            # DB 入账后 ACK 未确认时，记录可能仍留在 processing；必须让调度器显示失败，
-            # 由队列恢复机制在下一轮核对，不能把“DB 已提交”误报成整批任务成功。
+        if (
+            result.get("failed", 0)
+            or result.get("ack_failed", 0)
+            or result.get("processing_remaining", 0)
+        ):
+            # processing 中仍有消息意味着 ACK 或死信迁移可能未完成，必须交由恢复流程核查。
             raise RuntimeError(
                 "点击队列本轮未完全成功: "
                 f"处理失败={result.get('failed', 0)}, "
-                f"ACK失败={result.get('ack_failed', 0)}；"
+                f"ACK失败={result.get('ack_failed', 0)}, "
+                f"处理中残留={result.get('processing_remaining', 0)}；"
                 f"队列状态: {summary}"
             )
-        set_task_result(TASK_PROCESS_QUEUE, f"执行完成: {summary}")
+        if result.get("skipped"):
+            set_task_result(
+                TASK_PROCESS_QUEUE,
+                f"正常跳过（当前配置不落库）: 丢弃={result.get('drained', 0)}, {summary}",
+            )
+        elif result.get("dead_letter", 0):
+            # 死信已从主处理链路隔离，不应盲目重试；但必须明确提示人工核查，不能显示普通成功。
+            set_task_result(
+                TASK_PROCESS_QUEUE,
+                f"完成待核查（存在死信）: {summary}",
+            )
+        else:
+            set_task_result(TASK_PROCESS_QUEUE, f"执行完成: {summary}")
     except Exception as e:
         # 失败状态必须覆盖旧的成功状态，避免运维界面误报本轮执行成功。
         set_task_result(TASK_PROCESS_QUEUE, f"执行失败: {type(e).__name__}")
