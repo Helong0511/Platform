@@ -529,9 +529,9 @@ async def test_total_claim_budget_bounds_work_across_many_queues(monkeypatch):
 
     assert total_claims == consumer._MAX_CLAIMS_PER_CONSUMER_PASS
     assert total_dead_letters == consumer._MAX_CLAIMS_PER_CONSUMER_PASS
-    assert len(per_queue_claims) == (
-        consumer._MAX_CLAIMS_PER_CONSUMER_PASS
-        // consumer._MAX_CLAIMS_PER_QUEUE_PASS
-    )
+    assert len(per_queue_claims) == len(queue_keys)
+    assert set(per_queue_claims.values()) == {
+        consumer._MAX_CLAIMS_PER_CONSUMER_PASS // len(queue_keys)
+    }
     assert result["processed_clients"] == len(per_queue_claims)
     assert result["success"] is True
