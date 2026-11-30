@@ -102,6 +102,7 @@ class TaskQueue:
                     self._execute_task(task_name, task_func, *args, **kwargs)
                 )
                 self.running_tasks[task] = task_name
+                task.add_done_callback(self._on_task_done)
                 logger.debug(
                     f"任务 '{task_name}' 立即并发执行 "
                     f"（当前运行: {self.current_running}/{self.max_concurrent_tasks}，"
@@ -163,16 +164,31 @@ class TaskQueue:
                 trigger="task_queue",
                 exc_info=True,
             )
-        finally:
-            # 任务执行完成，从运行列表中移除
-            async with self.lock:
-                self.current_running -= 1
-                current_task = asyncio.current_task()
-                if current_task is not None:
-                    self.running_tasks.pop(current_task, None)
+ 
+    def _on_task_done(self, task: asyncio.Task) -> None:
+        """无论任务是否真正启动，都在 Task 完成回调中统一回收运行槽位。"""
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._finalize_task(task))
+        except RuntimeError:
+            # 事件循环已关闭时进程即将退出；不能在已关闭的 loop 上继续调度清理协程。
+            logger.critical(
+                "任务事件循环已关闭，无法执行队列槽位清理: task_name=%s",
+                self.running_tasks.get(task, "unknown"),
+            )
 
-                # 尝试执行队列中的下一个任务
-                await self._process_queue()
+    async def _finalize_task(self, task: asyncio.Task) -> None:
+        """回收任务跟踪状态并启动下一项；支持协程启动前被取消的任务。"""
+        async with self.lock:
+            task_name = self.running_tasks.pop(task, None)
+            if task_name is None:
+                return
+
+            self.current_running = max(0, self.current_running - 1)
+            if task.cancelled():
+                logger.warning("任务在完成前被取消: task_name=%s", task_name)
+
+            await self._process_queue()
 
     async def _process_queue(self) -> None:
         """
@@ -216,6 +232,7 @@ class TaskQueue:
             self._execute_task(task_name, task_func, *args, **kwargs)
         )
         self.running_tasks[task] = task_name
+        task.add_done_callback(self._on_task_done)
 
     async def wait_for_completion(self, timeout: Optional[float] = None) -> None:
         """
