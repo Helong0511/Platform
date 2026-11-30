@@ -1,3 +1,4 @@
+import json
 """真实 Redis 隔离集成测试：验证短链接计数 Lua 脚本的原子行为。
 
 仅在 CI 临时 Redis service 或显式隔离测试 Redis 中运行；
@@ -548,7 +549,7 @@ async def test_real_redis_notification_claim_is_atomic_and_ack_is_owner_scoped()
         assert await acknowledge_notification(redis, queue_key, claimed[0]) is False
         assert await redis.zcard(processing_key) == 0
     finally:
-        await redis.delete(queue_key, processing_key, f"{queue_key}:dead_letter")
+        await redis.delete(queue_key, processing_key, f"{queue_key}:dead_letter", f"{queue_key}:claim_sequence")
         await redis.aclose()
 
 
@@ -561,9 +562,9 @@ async def test_real_redis_notification_expired_lease_reclaims_in_original_fifo_o
     try:
         assert await redis.ping() is True
         # 生产者 LPUSH；消费者 RPOP，因此 first 是最旧消息。
-        await redis.lpush(queue_key, "newest")
-        await redis.lpush(queue_key, "middle")
         await redis.lpush(queue_key, "oldest")
+        await redis.lpush(queue_key, "middle")
+        await redis.lpush(queue_key, "newest")
         first = await claim_notification(redis, queue_key, delivery_id="first", now_ms=1000)
         second = await claim_notification(redis, queue_key, delivery_id="second", now_ms=1000)
         assert first.payload == "oldest"
