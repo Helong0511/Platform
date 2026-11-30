@@ -56,8 +56,8 @@ if removed == 0 then
     return 0
 end
 local now_ms
-if ARGV[4] and ARGV[4] ~= '' then
-    now_ms = tonumber(ARGV[4]) -- 仅供确定性测试；生产调用使用 Redis 服务端时钟。
+if ARGV[3] and ARGV[3] ~= '' then
+    now_ms = tonumber(ARGV[3]) -- 仅供确定性测试；生产调用使用 Redis 服务端时钟。
 else
     local redis_time = redis.call('TIME')
     now_ms = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
@@ -70,7 +70,7 @@ local dead = cjson.encode({
     failed_at_ms = now_ms
 })
 redis.call('LPUSH', KEYS[2], dead)
-redis.call('LTRIM', KEYS[2], 0, tonumber(ARGV[5]) - 1)
+redis.call('LTRIM', KEYS[2], 0, tonumber(ARGV[4]) - 1)
 return 1
 """
 
