@@ -332,7 +332,7 @@ async def process_notification_summary_frequency(
             remaining_claim_budget = _MAX_CLAIMS_PER_QUEUE_PASS
             while remaining_claim_budget > 0:
                 # processing 租约到期后先回收到主队列；单次 Lua 回收也有界。
-                reclaimed = await reclaim_expired_notifications(
+                await reclaim_expired_notifications(
                     redis_client, queue_key, limit=remaining_claim_budget
                 )
                 claims: list[ClaimedNotification] = []
