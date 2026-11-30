@@ -384,12 +384,16 @@ async def release_task_lock(
                     await db.rollback()
                     return  # 不释放其他进程的锁
 
+                # 释放时间也必须取数据库统一时钟；不能让不同 Worker 的本机时钟
+                # 偏差影响下一轮任务的超时判断。
+                db_now_app = await db.scalar(select(get_app_now_sql_expression()))
+                if db_now_app is None:
+                    raise RuntimeError("无法读取数据库当前时间，拒绝写入任务释放时间")
+
                 # 原子性更新：在持有行锁的情况下更新状态
                 task_record.is_running = False
-                # 存储北京时间到数据库（数据库统一使用北京时间）
-                now_app = get_app_now_naive()
-                task_record.updated_at = now_app
-                task_record.last_finish_time = now_app
+                task_record.updated_at = db_now_app
+                task_record.last_finish_time = db_now_app
 
                 if success:
                     task_record.success_count += 1
