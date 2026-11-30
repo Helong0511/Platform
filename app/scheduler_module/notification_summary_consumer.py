@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -13,6 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.postback.notifier import PostbackNotifier
 from app.core.redis_client import get_redis_client
+from app.core.telegram.message_sender import (
+    MAX_RATE_LIMIT_WAIT,
+    estimate_telegram_send_timeout_seconds,
+)
 from app.core.telegram_utils import truncate_message, validate_chat_id
 from app.models.models import Client, Product
 from app.scheduler_module.notification_queue import (
@@ -36,7 +41,11 @@ from app.services.telegram_notification_service import TelegramNotificationServi
 logger = logging.getLogger(__name__)
 
 _MAX_CLAIMS_PER_QUEUE_PASS = 100
-_NOTIFICATION_LEASE_SECONDS = 300
+# 覆盖发送互斥锁最长等待、Telegram 网络/429 重试预算及数据库处理缓冲。
+_NOTIFICATION_LEASE_SECONDS = max(
+    900,
+    math.ceil(2 * MAX_RATE_LIMIT_WAIT + estimate_telegram_send_timeout_seconds() + 120),
+)
 
 
 def _decimal_amount(value: Any) -> Decimal:
