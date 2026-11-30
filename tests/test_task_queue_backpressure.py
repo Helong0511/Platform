@@ -197,12 +197,5 @@ async def test_scheduler_shutdown_fails_closed_when_task_queue_does_not_drain(mo
     monkeypatch.setattr(scheduler_module, "mark_scheduler_shutting_down", lambda: None)
     monkeypatch.setattr(scheduler_module, "get_task_queue", lambda: _Queue())
     monkeypatch.setattr(scheduler_module, "get_scheduler", lambda: _Scheduler())
-    monkeypatch.setattr(
-        scheduler_module.settings,
-        "SCHEDULED_TASK_SHUTDOWN_TIMEOUT_SECONDS",
-        0,
-        raising=False,
-    )
-
     with pytest.raises(RuntimeError, match="必须保留任务依赖"):
         await scheduler_module.shutdown_scheduler()
