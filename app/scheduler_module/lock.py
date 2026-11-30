@@ -58,15 +58,17 @@ async def acquire_redis_scheduler_lock(task_name: str, ttl_seconds: Optional[int
     from app.core.config import settings
     from app.core.redis_client import get_redis_client
 
-    redis = await get_redis_client()
-    if not redis:
-        # Redis 不可用时不阻断：仍靠 MySQL 行锁
-        return "noop-no-redis"
-
-    ttl = int(ttl_seconds or getattr(settings, "SCHEDULER_REDIS_LOCK_TTL", DEFAULT_TIMEOUT_SECONDS))
-    token = f"{CURRENT_HOST}:{get_current_pid()}:{uuid.uuid4().hex}"
-    key = f"{_REDIS_LOCK_PREFIX}{task_name}"
     try:
+        # 客户端初始化本身也可能因连接池/配置/网络异常失败；
+        # 必须与 SET 异常采用相同的 MySQL 锁降级策略。
+        redis = await get_redis_client()
+        if not redis:
+            # Redis 不可用时不阻断：仍靠 MySQL 行锁
+            return "noop-no-redis"
+
+        ttl = int(ttl_seconds or getattr(settings, "SCHEDULER_REDIS_LOCK_TTL", DEFAULT_TIMEOUT_SECONDS))
+        token = f"{CURRENT_HOST}:{get_current_pid()}:{uuid.uuid4().hex}"
+        key = f"{_REDIS_LOCK_PREFIX}{task_name}"
         ok = await redis.set(key, token, nx=True, ex=max(30, ttl))
         if not ok:
             return None
