@@ -346,6 +346,35 @@ async def execute_task_with_lock(
     )
 
 
+async def _await_task_to_finish_before_releasing_locks(task: "asyncio.Task[Any]") -> Any:
+    """等待任务真实结束后才允许释放调度锁；取消调用方不能中止底层线程。"""
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        current = asyncio.current_task()
+        # 如果是被执行任务自身取消，而不是调用方取消，直接向上传递。
+        if current is None or current.cancelling() == 0:
+            raise
+
+        # 调用方取消时，shield 防止取消传播到底层 Task。即使收到重复取消，
+        # 也必须等底层协程/线程真正结束后才能退出锁保护区。
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+
+        # 消费底层异常，保留调用方的取消语义；上层会将本次执行记录为取消/失败。
+        if task.done():
+            try:
+                task.result()
+            except BaseException:
+                pass
+        raise
+
+
 async def _execute_task_with_lock_internal(
         task_name: str,
         task_func: Callable[..., Any],
@@ -423,10 +452,13 @@ async def _execute_task_with_lock_internal(
         # 执行任务
         try:
             if asyncio.iscoroutinefunction(task_func):
-                await task_func(*args, **kwargs)
+                execution_task = asyncio.create_task(task_func(*args, **kwargs))
             else:
-                # 同步函数，在线程池中执行，避免阻塞事件循环
-                await asyncio.to_thread(task_func, *args, **kwargs)
+                # 同步函数在线程池执行；保留 Task 引用，取消外层等待时不能误释放锁。
+                execution_task = asyncio.create_task(
+                    asyncio.to_thread(task_func, *args, **kwargs)
+                )
+            await _await_task_to_finish_before_releasing_locks(execution_task)
 
             # 计算执行时间（使用北京时间）
             end_time = get_app_now_naive()
@@ -505,6 +537,31 @@ async def _execute_task_with_lock_internal(
                     task_name,
                     type(watch_err).__name__,
                 )
+
+        except asyncio.CancelledError as cancel_error:
+            end_time = get_app_now_naive()
+            execution_duration = (end_time - start_time).total_seconds()
+            cancel_message = (
+                "任务执行被取消；已等待底层执行结束，外部副作用结果仍需核验"
+            )
+            log_scheduled_task_failure(
+                task_name,
+                cancel_error,
+                duration_seconds=execution_duration,
+                pid=get_current_pid(),
+                host=CURRENT_HOST,
+                cron_expression=task_cron_expression,
+                exc_info=True,
+            )
+            # 先持有锁直到真实执行结束，再将本次运行记为失败/取消，防止状态永久 running。
+            await release_task_lock(
+                lock_db,
+                task_name,
+                success=False,
+                result_message=cancel_message,
+                expected_run_count=expected_run_count,
+            )
+            raise
 
         except Exception as e:
             end_time = get_app_now_naive()
