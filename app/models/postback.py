@@ -421,7 +421,7 @@ class NotificationSummaryBatch(Base):
     __tablename__ = "notification_summary_batches"
 
     id = Column(BigInteger(unsigned=True), primary_key=True, autoincrement=True, comment="汇总通知批次 ID")
-    batch_key = Column(CHAR(64, collation="ascii_bin"), nullable=False, unique=True, comment="队列项集合的稳定 SHA-256 幂等键")
+    batch_key = Column(CHAR(64, collation="ascii_bin"), nullable=False, comment="队列项集合的稳定 SHA-256 幂等键")
     queue_key = Column(String(191, collation="ascii_bin"), nullable=False, comment="兼容旧队列的 Redis key")
     frequency = Column(String(16, collation="ascii_bin"), nullable=False, comment="汇总频率 hourly/daily")
     client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, comment="客户 ID")
@@ -440,6 +440,7 @@ class NotificationSummaryBatch(Base):
     sent_at = Column(DATETIME(fsp=6), nullable=True, comment="确认发送成功时间")
 
     __table_args__ = (
+        UniqueConstraint("batch_key", name="uq_notification_summary_batch_key"),
         CheckConstraint("frequency IN ('hourly', 'daily')", name="chk_notification_summary_frequency"),
         CheckConstraint("status IN ('pending', 'sending', 'sent', 'failed', 'unknown', 'dead_letter')", name="chk_notification_summary_status"),
         CheckConstraint("(lease_token IS NULL AND lease_expires_at IS NULL) OR (lease_token IS NOT NULL AND CHAR_LENGTH(lease_token)=32 AND lease_expires_at IS NOT NULL)", name="chk_notification_summary_lease_pair"),
