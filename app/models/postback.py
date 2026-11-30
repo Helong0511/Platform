@@ -420,7 +420,7 @@ class NotificationSummaryBatch(Base):
 
     __tablename__ = "notification_summary_batches"
 
-    id = Column(BigInteger(unsigned=True), primary_key=True, autoincrement=True, comment="汇总通知批次 ID")
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="汇总通知批次 ID")
     batch_key = Column(CHAR(64, collation="ascii_bin"), nullable=False, comment="队列项集合的稳定 SHA-256 幂等键")
     queue_key = Column(String(191, collation="ascii_bin"), nullable=False, comment="兼容旧队列的 Redis key")
     frequency = Column(String(16, collation="ascii_bin"), nullable=False, comment="汇总频率 hourly/daily")
