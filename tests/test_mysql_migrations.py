@@ -2809,3 +2809,63 @@ def test_offer_currency_migration_marks_existing_rows_unknown_and_new_rows_usd_f
                 cursor.execute(f"DROP DATABASE IF EXISTS `{schema_name}`")
         finally:
             connection.close()
+
+
+def test_notification_summary_batch_migration_is_idempotent_and_creates_required_constraints():
+    """真实执行批次迁移两次，确认 DDL 可重复且结构/索引/检查约束完整。"""
+    connection = _connect()
+    migration = "sql/migrations/20261130_notification_summary_batches.sql"
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS notification_summary_batches")
+            _run_sql_file(cursor, migration)
+            _run_sql_file(cursor, migration)
+
+            cursor.execute(
+                "SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE "
+                "FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'notification_summary_batches'"
+            )
+            columns = {name: (data_type, nullable) for name, data_type, nullable in cursor.fetchall()}
+            assert columns["batch_key"] == ("char", "NO")
+            assert columns["payload_json"] == ("mediumtext", "NO")
+            assert columns["client_id"] == ("int", "YES")
+            assert columns["product_id"] == ("int", "YES")
+            assert columns["status"] == ("varchar", "NO")
+
+            cursor.execute(
+                "SELECT INDEX_NAME, NON_UNIQUE FROM information_schema.STATISTICS "
+                "WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'notification_summary_batches'"
+            )
+            indexes = {(name, non_unique) for name, non_unique in cursor.fetchall()}
+            assert ("uq_notification_summary_batch_key", 0) in indexes
+            assert ("idx_notification_summary_status_lease", 1) in indexes
+            assert ("idx_notification_summary_client_created", 1) in indexes
+            assert ("idx_notification_summary_product_created", 1) in indexes
+
+            cursor.execute(
+                "SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS "
+                "WHERE CONSTRAINT_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'notification_summary_batches' "
+                "AND CONSTRAINT_TYPE = 'CHECK'"
+            )
+            checks = {row[0] for row in cursor.fetchall()}
+            assert checks == {
+                "chk_notification_summary_frequency",
+                "chk_notification_summary_status",
+                "chk_notification_summary_lease_pair",
+                "chk_notification_summary_sent_at",
+            }
+
+            cursor.execute(
+                "SELECT ENGINE, TABLE_COLLATION FROM information_schema.TABLES "
+                "WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'notification_summary_batches'"
+            )
+            assert cursor.fetchone() == ("InnoDB", "utf8mb4_0900_ai_ci")
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS notification_summary_batches")
+        connection.close()

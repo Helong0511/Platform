@@ -271,6 +271,13 @@ MIGRATION_MANIFEST: tuple[Migration, ...] = (
         sha256="d2e8bedc68b1d6d19abf8529323a09c3d0bbb89559e275cee13444a525d75a42",
         depends_on=("20261128_offer_payout_decimal_precision",),
     ),
+    Migration(
+        revision="20261130_notification_summary_batches",
+        path="sql/migrations/20261130_notification_summary_batches.sql",
+        sha256="227fef050a894bb57a9a8436e89d4645330be4fd05a3758fa5c2bff7944469db",
+        depends_on=("20261129_postback_payout_decimal_precision",),
+    ),
+
 )
 
 _REVISION_PATTERN = re.compile(r"^20[0-9]{6}_[a-z0-9_]+$")

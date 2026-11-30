@@ -3,7 +3,7 @@ Postback 转化、转发、通知、短链、斗篷 ORM 模型。
 """
 from sqlalchemy import Column, Integer, BigInteger, String, Boolean, DateTime, ForeignKey, Enum, Text, Index, \
     UniqueConstraint, Date, Numeric, CheckConstraint, CHAR, text
-from sqlalchemy.dialects.mysql import DATETIME
+from sqlalchemy.dialects.mysql import DATETIME, MEDIUMTEXT
 from sqlalchemy.orm import relationship
 from datetime import datetime
 import enum
@@ -414,6 +414,42 @@ class CloakConfig(Base):
         Index("idx_cloak_name", "cloak_name"),
         Index("idx_cloak_enabled", "is_enabled"),
     )
+
+class NotificationSummaryBatch(Base):
+    """hourly/daily 汇总通知的持久化批次与外部发送状态。"""
+
+    __tablename__ = "notification_summary_batches"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="汇总通知批次 ID")
+    batch_key = Column(CHAR(64, collation="ascii_bin"), nullable=False, comment="队列项集合的稳定 SHA-256 幂等键")
+    queue_key = Column(String(191, collation="ascii_bin"), nullable=False, comment="兼容旧队列的 Redis key")
+    frequency = Column(String(16, collation="ascii_bin"), nullable=False, comment="汇总频率 hourly/daily")
+    client_id = Column(Integer, nullable=True, comment="客户 ID")
+    product_id = Column(Integer, nullable=True, comment="产品 ID")
+    telegram_chat_id = Column(String(100, collation="ascii_bin"), nullable=False, comment="Telegram Chat ID")
+    payload_json = Column(MEDIUMTEXT, nullable=False, comment="已领取队列项 JSON 快照")
+    message_text = Column(Text, nullable=True, comment="发送前生成的摘要正文")
+    status = Column(String(20, collation="ascii_bin"), nullable=False, default="pending", server_default=text("'pending'"), comment="pending/sending/sent/failed/unknown/dead_letter")
+    attempt_count = Column(Integer, nullable=False, default=0, server_default=text("0"), comment="发送尝试次数")
+    lease_token = Column(CHAR(32, collation="ascii_bin"), nullable=True, comment="批次 Worker 租约令牌")
+    lease_expires_at = Column(DATETIME(fsp=6), nullable=True, comment="批次 Worker 租约到期时间")
+    telegram_message_id = Column(BigInteger, nullable=True, comment="Telegram 返回的消息 ID")
+    last_error_type = Column(String(128, collation="ascii_bin"), nullable=True, comment="最后错误类型，不存异常正文")
+    created_at = Column(DATETIME(fsp=6), nullable=False, server_default=text("CURRENT_TIMESTAMP(6)"), comment="创建时间")
+    updated_at = Column(DATETIME(fsp=6), nullable=False, server_default=text("CURRENT_TIMESTAMP(6)"), comment="更新时间")
+    sent_at = Column(DATETIME(fsp=6), nullable=True, comment="确认发送成功时间")
+
+    __table_args__ = (
+        UniqueConstraint("batch_key", name="uq_notification_summary_batch_key"),
+        CheckConstraint("frequency IN ('hourly', 'daily')", name="chk_notification_summary_frequency"),
+        CheckConstraint("status IN ('pending', 'sending', 'sent', 'failed', 'unknown', 'dead_letter')", name="chk_notification_summary_status"),
+        CheckConstraint("(lease_token IS NULL AND lease_expires_at IS NULL) OR (lease_token IS NOT NULL AND CHAR_LENGTH(lease_token)=32 AND lease_expires_at IS NOT NULL)", name="chk_notification_summary_lease_pair"),
+        CheckConstraint("(status = 'sent' AND sent_at IS NOT NULL) OR (status <> 'sent' AND sent_at IS NULL)", name="chk_notification_summary_sent_at"),
+        Index("idx_notification_summary_status_lease", "status", "lease_expires_at", "id"),
+        Index("idx_notification_summary_client_created", "client_id", "created_at", "id"),
+        Index("idx_notification_summary_product_created", "product_id", "created_at", "id"),
+    )
+
 
 class PostbackNotification(Base):
     """

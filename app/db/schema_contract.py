@@ -51,6 +51,7 @@ BASELINE_MYSQL_TABLE_OPTIONS: dict[str, dict[str, str]] = {
 
 # 独立增量 migration 创建的账本表：保留各自 DDL 明确声明的排序规则。
 MIGRATION_MYSQL_TABLE_OPTIONS: dict[str, dict[str, str]] = {
+    "notification_summary_batches": {"charset": "utf8mb4", "collation": "utf8mb4_0900_ai_ci"},
     "cap_reservations": {"charset": "utf8mb4", "collation": "utf8mb4_unicode_ci"},
     "short_link_click_sync_batches": {"charset": "utf8mb4", "collation": "utf8mb4_unicode_ci"},
 }
