@@ -305,3 +305,54 @@ async def test_invalid_client_queue_draining_is_bounded_per_pass(monkeypatch):
     assert dead_letter_calls == consumer._MAX_CLAIMS_PER_QUEUE_PASS
     assert result["success"] is True
     assert len(result["errors"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_valid_client_queue_claims_are_bounded_per_consumer_pass(monkeypatch):
+    class _Redis:
+        async def scan_iter(self, *, match):
+            assert match == "notification_queue:hourly:*"
+            yield "notification_queue:hourly:5"
+
+    redis = _Redis()
+    claim_calls = 0
+    dead_letter_calls = 0
+
+    async def get_redis():
+        return redis
+
+    async def reconcile(_db):
+        return 0
+
+    async def reclaim(_redis, _queue_key, *, limit):
+        assert limit == consumer._MAX_CLAIMS_PER_QUEUE_PASS
+        return 0
+
+    async def claim(_redis, _queue_key, **_kwargs):
+        nonlocal claim_calls
+        claim_calls += 1
+        return ClaimedNotification(
+            delivery_id=f"bad-{claim_calls}",
+            payload="{not-json",
+            envelope=f'{{"id":"bad-{claim_calls}"}}',
+        )
+
+    async def dead_letter(_redis, _queue_key, _claim, *, reason, **_kwargs):
+        nonlocal dead_letter_calls
+        assert reason == "malformed_json"
+        dead_letter_calls += 1
+        return True
+
+    monkeypatch.setattr(consumer, "get_redis_client", get_redis)
+    monkeypatch.setattr(consumer, "reconcile_expired_notification_summary_sends", reconcile)
+    monkeypatch.setattr(consumer, "reclaim_expired_notifications", reclaim)
+    monkeypatch.setattr(consumer, "claim_notification", claim)
+    monkeypatch.setattr(consumer, "dead_letter_notification", dead_letter)
+
+    result = await consumer.process_notification_summary_frequency(
+        object(), frequency="hourly"
+    )
+
+    assert claim_calls == consumer._MAX_CLAIMS_PER_QUEUE_PASS
+    assert dead_letter_calls == consumer._MAX_CLAIMS_PER_QUEUE_PASS
+    assert result["success"] is True
