@@ -165,6 +165,7 @@ class _FakeTelegramSession:
         # 查询顺序：Pending 行、重复 callback、事件 receipt、正式 conversion。
         self.results = [pending, None, None, existing_conversion_id]
         self.events = []
+        self.statements = []
         self.fail_commit = fail_commit
         self.fail_refresh = fail_refresh
         self.committed = False
@@ -178,7 +179,8 @@ class _FakeTelegramSession:
             self.rollback()
         return False
 
-    def execute(self, _statement):
+    def execute(self, statement):
+        self.statements.append(statement)
         value = self.results.pop(0)
         return SimpleNamespace(scalar_one_or_none=lambda: value)
 
@@ -496,3 +498,28 @@ def test_receipt_exists_outcome_is_allowed_for_all_approval_adapters():
     )
     assert event.outcome == "event_receipt_exists"
     assert event.previous_status == event.new_status == "pending"
+
+
+
+def test_telegram_approval_duplicate_query_covers_legacy_null_and_blank_event_names(monkeypatch):
+    from sqlalchemy.dialects import mysql
+
+    pending = _fake_pending(event_name=None)
+    db = _FakeTelegramSession(pending, existing_conversion_id=321)
+    handler = _patch_telegram_processor(monkeypatch, db)
+
+    handler.process_pending_conversion(
+        77, "approve", "callback-legacy-duplicate-77", -100123, 8, 555133
+    )
+
+    # 第四次查询为正式转化查重；确保 NULL 和纯空白历史值不会绕过审批幂等保护。
+    statement = db.statements[3]
+    compiled = str(statement.compile(dialect=mysql.dialect())).upper()
+    assert "IS NULL" in compiled
+    assert "TRIM(" in compiled
+    assert "POSTBACK_CONVERSIONS.EVENT_NAME" in compiled
+    assert pending.status == "approved"
+    assert not [
+        event for event in db.events
+        if event.__class__.__name__ == "PostbackConversion"
+    ]
