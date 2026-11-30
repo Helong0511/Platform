@@ -1,5 +1,6 @@
 """通知降级异步发送必须使用独立数据库会话。"""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -72,3 +73,30 @@ async def test_fallback_notification_does_not_send_when_conversion_missing(monke
 
     assert result is False
     send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_fallback_notification_task_is_tracked_until_completion(monkeypatch):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _send(**kwargs):
+        started.set()
+        await release.wait()
+        return True
+
+    monkeypatch.setattr(notifier, "_send_fallback_notification_with_fresh_session", _send)
+    task = notifier._schedule_fallback_notification(
+        conversion_id=91,
+        message="fallback",
+        telegram_chat_id="-100123",
+    )
+
+    await started.wait()
+    assert task in notifier._fallback_notification_tasks
+    assert not task.done()
+
+    release.set()
+    assert await task is True
+    await asyncio.sleep(0)
+    assert task not in notifier._fallback_notification_tasks
