@@ -868,6 +868,7 @@ async def lifespan(app: FastAPI):
     worker_pid = os.getpid()
     redis_client = None
     cache_warmup_task = None
+    scheduler_drain_failed = False
     logger.info(f"[Worker PID:{worker_pid}] 应用启动中...")
 
     # 生产 JWT RS256 密钥必须在开始监听请求前完成路径、权限和公私钥匹配校验。
@@ -1089,22 +1090,45 @@ async def lifespan(app: FastAPI):
         # 都必须停止并排空本进程的 TaskQueue。
         await shutdown_scheduler()
     except asyncio.CancelledError:
-        # 应用关闭时任务被取消是正常的，不需要记录错误
-        logger.debug("定时任务调度器关闭时任务被取消（正常关闭流程）")
+        # 排空期间被取消同样意味着任务完成状态未知，不能释放任务依赖。
+        scheduler_drain_failed = True
+        logger.error(
+            "[Worker PID:%s] 任务队列排空过程被取消；保留 Redis/数据库依赖",
+            worker_pid,
+        )
     except Exception as e:
-        logger.warning(f"关闭定时任务调度器时出现错误: {e}")
+        scheduler_drain_failed = True
+        logger.error(
+            "[Worker PID:%s] 任务队列未确认排空；保留 Redis/数据库依赖，"
+            "避免在途任务访问已关闭连接：exception_type=%s",
+            worker_pid,
+            type(e).__name__,
+        )
+
+    if scheduler_drain_failed:
+        logger.critical(
+            "[Worker PID:%s] 任务排空失败，跳过 Redis 和数据库连接池主动关闭；"
+            "由进程退出统一回收资源",
+            worker_pid,
+        )
+    else:
+        try:
+            # 只有确认任务队列排空后，才关闭任务可能依赖的 Redis 连接。
+            await close_redis_client()
+        except asyncio.CancelledError:
+            # 应用关闭时任务被取消是正常的，不需要记录错误
+            logger.debug("Redis连接关闭时任务被取消（正常关闭流程）")
+        except Exception as e:
+            logger.warning(f"关闭Redis连接时出现错误: {e}")
 
     try:
-        # 关闭Redis连接
-        await close_redis_client()
-    except asyncio.CancelledError:
-        # 应用关闭时任务被取消是正常的，不需要记录错误
-        logger.debug("Redis连接关闭时任务被取消（正常关闭流程）")
-    except Exception as e:
-        logger.warning(f"关闭Redis连接时出现错误: {e}")
-
-    try:
-        telegram_enabled = getattr(settings, 'TELEGRAM_ENABLE', True)
+        telegram_enabled = getattr(settings, 'TELEGRAM_ENABLE', True) and not scheduler_drain_failed
+        if scheduler_drain_failed:
+            logger.critical(
+                "[Worker PID:%s] 因任务队列排空失败，跳过 Telegram Bot 停止与 Bot 锁释放；"
+                "由进程退出统一回收资源",
+                worker_pid,
+            )
         if telegram_enabled:
             try:
                 await asyncio.to_thread(notify_service_stopped)
@@ -1154,22 +1178,28 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"关闭 Telegram 机器人时出现错误: {e}")
 
-    try:
-        # 清理数据库连接池
-        await engine.dispose()
-        logger.info("数据库连接池已关闭")
-    except asyncio.CancelledError:
-        # 应用关闭时任务被取消是正常的，不需要记录错误
-        logger.debug("关闭数据库连接池时任务被取消（正常关闭流程）")
-    except Exception as e:
-        # 关闭时的错误不应该影响应用关闭流程
-        logger.warning(f"关闭数据库连接池时出现错误: {e}")
-    finally:
-        logger.info("应用已关闭")
-        # 排空异步日志队列，减少优雅关闭时尾部日志丢失
+    if scheduler_drain_failed:
+        logger.critical(
+            "[Worker PID:%s] 因任务队列排空失败，跳过数据库连接池 dispose",
+            worker_pid,
+        )
+    else:
         try:
-            from app.core.log_queue import shutdown_log_queue
+            # 只有确认任务队列排空后，才关闭任务可能依赖的数据库连接池。
+            await engine.dispose()
+            logger.info("数据库连接池已关闭")
+        except asyncio.CancelledError:
+            # 应用关闭时任务被取消是正常的，不需要记录错误
+            logger.debug("关闭数据库连接池时任务被取消（正常关闭流程）")
+        except Exception as e:
+            # 关闭时的错误不应该影响应用关闭流程
+            logger.warning(f"关闭数据库连接池时出现错误: {e}")
 
-            shutdown_log_queue(timeout_sec=2.0)
-        except Exception:
-            pass
+    logger.info("应用已关闭")
+    # 排空异步日志队列，减少优雅关闭时尾部日志丢失
+    try:
+        from app.core.log_queue import shutdown_log_queue
+
+        shutdown_log_queue(timeout_sec=2.0)
+    except Exception:
+        pass

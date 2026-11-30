@@ -895,3 +895,8 @@ async def shutdown_scheduler() -> None:
             status["running_tasks"],
             status["queued_tasks"],
         )
+        # 不能把排空超时当作正常关闭：调用方必须保留任务依赖，避免在途任务
+        # 继续访问已经关闭的 Redis/数据库连接池。
+        raise RuntimeError(
+            "定时任务队列未能在关闭期限内排空；必须保留任务依赖直到进程退出"
+        )
