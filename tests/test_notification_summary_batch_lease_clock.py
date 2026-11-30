@@ -1,6 +1,7 @@
 """通知批次租约必须使用 MySQL 统一时钟，不能依赖 Worker 本机时间。"""
-import pytest
 from types import SimpleNamespace
+
+import pytest
 from sqlalchemy.dialects import mysql
 
 from app.scheduler_module import notification_summary_batches as batch_service
