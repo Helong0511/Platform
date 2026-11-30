@@ -51,6 +51,10 @@ return 1
 """
 
 _DEAD_LETTER_LUA = """
+-- 已迁移/已过期的旧 claim 应保持幂等，即使死信队列当前已满也返回未迁移。
+if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then
+    return 0
+end
 -- 死信达到上限时必须保留 processing 项，绝不能通过 LTRIM 静默丢弃旧死信。
 if redis.call('LLEN', KEYS[2]) >= tonumber(ARGV[4]) then
     return -1
