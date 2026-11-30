@@ -3,7 +3,7 @@ Postback 转化、转发、通知、短链、斗篷 ORM 模型。
 """
 from sqlalchemy import Column, Integer, BigInteger, String, Boolean, DateTime, ForeignKey, Enum, Text, Index, \
     UniqueConstraint, Date, Numeric, CheckConstraint, CHAR, text
-from sqlalchemy.dialects.mysql import DATETIME
+from sqlalchemy.dialects.mysql import DATETIME, MEDIUMTEXT
 from sqlalchemy.orm import relationship
 from datetime import datetime
 import enum
@@ -420,14 +420,14 @@ class NotificationSummaryBatch(Base):
 
     __tablename__ = "notification_summary_batches"
 
-    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="汇总通知批次 ID")
+    id = Column(BigInteger(unsigned=True), primary_key=True, autoincrement=True, comment="汇总通知批次 ID")
     batch_key = Column(CHAR(64, collation="ascii_bin"), nullable=False, unique=True, comment="队列项集合的稳定 SHA-256 幂等键")
     queue_key = Column(String(191, collation="ascii_bin"), nullable=False, comment="兼容旧队列的 Redis key")
     frequency = Column(String(16, collation="ascii_bin"), nullable=False, comment="汇总频率 hourly/daily")
     client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, comment="客户 ID")
     product_id = Column(Integer, ForeignKey("products.id", ondelete="SET NULL"), nullable=True, comment="产品 ID")
     telegram_chat_id = Column(String(100, collation="ascii_bin"), nullable=False, comment="Telegram Chat ID")
-    payload_json = Column(Text, nullable=False, comment="已领取队列项 JSON 快照")
+    payload_json = Column(MEDIUMTEXT, nullable=False, comment="已领取队列项 JSON 快照")
     message_text = Column(Text, nullable=True, comment="发送前生成的摘要正文")
     status = Column(String(20, collation="ascii_bin"), nullable=False, default="pending", server_default=text("'pending'"), comment="pending/sending/sent/failed/unknown/dead_letter")
     attempt_count = Column(Integer, nullable=False, default=0, server_default=text("0"), comment="发送尝试次数")
