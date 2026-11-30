@@ -7,7 +7,7 @@ import os
 import pytest
 from sqlalchemy import insert
 from sqlalchemy.engine import URL
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.models.postback import NotificationSummaryBatch
@@ -100,7 +100,9 @@ async def test_mysql_notification_summary_batch_enforces_unique_key_and_state_ch
                 await connection.execute(insert(NotificationSummaryBatch).values(**values))
 
         invalid_status = dict(values, batch_key="b" * 64, status="completed")
-        with pytest.raises(IntegrityError):
+        # MySQL 8 对 CHECK 约束违例由驱动映射为 OperationalError，
+        # 而非 IntegrityError；统一断言 DBAPIError 才能覆盖真实服务端行为。
+        with pytest.raises(DBAPIError):
             async with engine.begin() as connection:
                 await connection.execute(
                     insert(NotificationSummaryBatch).values(**invalid_status)
@@ -112,7 +114,7 @@ async def test_mysql_notification_summary_batch_enforces_unique_key_and_state_ch
             lease_token="d" * 32,
             lease_expires_at=None,
         )
-        with pytest.raises(IntegrityError):
+        with pytest.raises(DBAPIError):
             async with engine.begin() as connection:
                 await connection.execute(
                     insert(NotificationSummaryBatch).values(**invalid_lease)
