@@ -3,6 +3,7 @@ from pathlib import Path
 
 from app.db.migrations.manifest import MIGRATION_MANIFEST, validate_manifest
 from app.models.postback import NotificationSummaryBatch
+from app.scheduler_module.notification_summary_batches import build_notification_summary_batch_key
 
 
 def test_notification_summary_batch_model_has_idempotency_and_recovery_constraints():
@@ -28,3 +29,18 @@ def test_notification_summary_batch_migration_is_registered_and_checksum_valid()
     root = Path(__file__).resolve().parents[1]
     validated = validate_manifest(root)
     assert validated[-1].revision == revision
+
+
+
+def test_notification_summary_batch_key_is_order_independent_and_queue_scoped():
+    first = [
+        {"conversion_id": 2, "payout": 1.25},
+        {"conversion_id": 1, "payout": 2.50},
+    ]
+    reordered = list(reversed(first))
+    assert build_notification_summary_batch_key("notification_queue:hourly:1", first) == (
+        build_notification_summary_batch_key("notification_queue:hourly:1", reordered)
+    )
+    assert build_notification_summary_batch_key("notification_queue:hourly:1", first) != (
+        build_notification_summary_batch_key("notification_queue:daily:1", first)
+    )
