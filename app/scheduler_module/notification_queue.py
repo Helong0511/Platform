@@ -18,7 +18,8 @@ local payload = redis.call('RPOP', KEYS[1])
 if not payload then
     return nil
 end
-local envelope = cjson.encode({id = ARGV[1], payload = payload})
+local sequence = redis.call('INCR', KEYS[3])
+local envelope = cjson.encode({id = ARGV[1], payload = payload, sequence = sequence})
 redis.call('ZADD', KEYS[2], tonumber(ARGV[2]), envelope)
 return envelope
 """
@@ -57,14 +58,18 @@ local expired = redis.call(
     'ZRANGEBYSCORE', KEYS[2], '-inf', tonumber(ARGV[1]),
     'LIMIT', 0, tonumber(ARGV[2])
 )
--- RPOP 领取的消息从旧到新；反向 RPUSH，恢复原 FIFO 顺序。
-for i = #expired, 1, -1 do
-    local member = expired[i]
+-- ZSET score 是租约截止时间；按原始领取序号倒序 RPUSH，恢复 FIFO。
+local items = {}
+for _, member in ipairs(expired) do
     local envelope = cjson.decode(member)
-    redis.call('RPUSH', KEYS[1], envelope.payload)
-    redis.call('ZREM', KEYS[2], member)
+    table.insert(items, {member = member, payload = envelope.payload, sequence = tonumber(envelope.sequence)})
 end
-return #expired
+table.sort(items, function(a, b) return a.sequence > b.sequence end)
+for _, item in ipairs(items) do
+    redis.call('RPUSH', KEYS[1], item.payload)
+    redis.call('ZREM', KEYS[2], item.member)
+end
+return #items
 """
 
 
@@ -103,6 +108,7 @@ async def claim_notification(
         2,
         queue_key,
         processing_key(queue_key),
+        f"{queue_key}:claim_sequence",
         token,
         current_ms + lease_seconds * 1000,
     )
