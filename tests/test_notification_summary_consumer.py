@@ -197,6 +197,7 @@ async def test_malformed_queue_payload_is_dead_lettered_without_database_access(
         return True
 
     monkeypatch.setattr(consumer, "get_redis_client", get_redis)
+    monkeypatch.setattr(consumer, "_discover_notification_queue_keys", AsyncMock(return_value=["notification_queue:hourly:5"]))
     monkeypatch.setattr(consumer, "reconcile_expired_notification_summary_sends", reconcile)
     monkeypatch.setattr(consumer, "claim_notification", claim_from_queue)
     monkeypatch.setattr(consumer, "dead_letter_notification", dead_letter)
@@ -253,6 +254,7 @@ async def test_expired_processing_claims_are_reclaimed_before_consumer_exits(mon
         return True
 
     monkeypatch.setattr(consumer, "get_redis_client", get_redis)
+    monkeypatch.setattr(consumer, "_discover_notification_queue_keys", AsyncMock(return_value=["notification_queue:daily:9"]))
     monkeypatch.setattr(consumer, "reconcile_expired_notification_summary_sends", reconcile)
     monkeypatch.setattr(consumer, "reclaim_expired_notifications", reclaim)
     monkeypatch.setattr(consumer, "claim_notification", claim)
@@ -305,6 +307,7 @@ async def test_invalid_client_queue_draining_is_bounded_per_pass(monkeypatch):
         return True
 
     monkeypatch.setattr(consumer, "get_redis_client", get_redis)
+    monkeypatch.setattr(consumer, "_discover_notification_queue_keys", AsyncMock(return_value=["notification_queue:hourly:invalid"]))
     monkeypatch.setattr(consumer, "reconcile_expired_notification_summary_sends", reconcile)
     monkeypatch.setattr(consumer, "reclaim_expired_notifications", reclaim)
     monkeypatch.setattr(consumer, "claim_notification", claim)
@@ -357,6 +360,7 @@ async def test_valid_client_queue_claims_are_bounded_per_consumer_pass(monkeypat
         return True
 
     monkeypatch.setattr(consumer, "get_redis_client", get_redis)
+    monkeypatch.setattr(consumer, "_discover_notification_queue_keys", AsyncMock(return_value=["notification_queue:hourly:5"]))
     monkeypatch.setattr(consumer, "reconcile_expired_notification_summary_sends", reconcile)
     monkeypatch.setattr(consumer, "reclaim_expired_notifications", reclaim)
     monkeypatch.setattr(consumer, "claim_notification", claim)
@@ -369,3 +373,73 @@ async def test_valid_client_queue_claims_are_bounded_per_consumer_pass(monkeypat
     assert claim_calls == consumer._MAX_CLAIMS_PER_QUEUE_PASS
     assert dead_letter_calls == consumer._MAX_CLAIMS_PER_QUEUE_PASS
     assert result["success"] is True
+
+
+@pytest.mark.asyncio
+async def test_queue_discovery_uses_bounded_scan_and_persists_cursor():
+    class _Redis:
+        def __init__(self):
+            self.cursor = "0"
+            self.locked = False
+            self.scan_calls = []
+
+        async def set(self, key, value, *, nx=False, ex=None):
+            assert key == "notification_queue_scan:hourly:lock"
+            assert nx is True
+            assert ex == consumer._QUEUE_SCAN_LOCK_SECONDS
+            if self.locked:
+                return None
+            self.locked = True
+            self.lock_token = value
+            return True
+
+        async def get(self, key):
+            assert key == "notification_queue_scan:hourly:cursor"
+            return self.cursor
+
+        async def scan(self, *, cursor, match, count):
+            self.scan_calls.append((cursor, match, count))
+            keys = [f"notification_queue:hourly:{i}" for i in range(250)]
+            keys.extend(f"notification_queue:hourly:{i}:processing" for i in range(250))
+            return 37, keys
+
+        async def eval(self, _script, numkeys, key, token):
+            assert numkeys == 1
+            assert key == "notification_queue_scan:hourly:lock"
+            assert token == self.lock_token
+            self.locked = False
+            return 1
+
+        async def set_cursor(self, value):
+            self.cursor = value
+
+    redis = _Redis()
+    original_set = redis.set
+
+    async def set_with_cursor(key, value, *, nx=False, ex=None):
+        if key.endswith(":cursor"):
+            await redis.set_cursor(value)
+            return True
+        return await original_set(key, value, nx=nx, ex=ex)
+
+    redis.set = set_with_cursor
+    keys = await consumer._discover_notification_queue_keys(redis, "hourly")
+
+    assert redis.scan_calls == [(0, "notification_queue:hourly:*", consumer._MAX_QUEUE_SCAN_COUNT)]
+    assert len(keys) == consumer._MAX_QUEUE_SCAN_COUNT
+    assert keys == [f"notification_queue:hourly:{i}" for i in range(consumer._MAX_QUEUE_SCAN_COUNT)]
+    assert redis.cursor == "37"
+    assert redis.locked is False
+
+
+@pytest.mark.asyncio
+async def test_queue_discovery_skips_scan_when_another_worker_holds_cursor_lock():
+    class _Redis:
+        async def set(self, *_args, **_kwargs):
+            return None
+
+        async def scan(self, **_kwargs):
+            raise AssertionError("must not scan while another worker owns cursor lock")
+
+    keys = await consumer._discover_notification_queue_keys(_Redis(), "daily")
+    assert keys == []
