@@ -144,19 +144,24 @@ async def test_release_task_lock_relocks_row_before_owner_check(monkeypatch):
         last_error=None,
         run_count=3,
     )
-    db = _FakeSession(row=record)
+    db = _FakeSession(db_now=now, row=record)
     monkeypatch.setattr(scheduler_lock, "get_current_pid", lambda: 222)
     monkeypatch.setattr(scheduler_lock, "CURRENT_HOST", "scheduler-host")
-    monkeypatch.setattr(scheduler_lock, "get_app_now_naive", lambda: now)
+    # 模拟 Worker 本机时钟严重超前；释放时间仍必须取 MySQL 时间。
+    monkeypatch.setattr(scheduler_lock, "get_app_now_naive", lambda: now + timedelta(days=30))
 
     await scheduler_lock.release_task_lock(
         db, "clock-test", success=True, result_message="done", expected_run_count=3
     )
 
     compiled = str(db.executed[0].compile(dialect=mysql.dialect())).upper()
+    clock_sql = str(db.executed[1].compile(dialect=mysql.dialect())).upper()
     assert "FOR UPDATE" in compiled
+    assert "UTC_TIMESTAMP()" in clock_sql
     assert db.executed[0].get_execution_options()["populate_existing"] is True
     assert record.is_running is False
+    assert record.updated_at == now
+    assert record.last_finish_time == now
     assert record.success_count == 3
     assert record.last_error == "done"
     assert db.committed is True
