@@ -151,7 +151,25 @@ class TaskQueue:
                 await task_func(*args, **kwargs)
             elif callable(task_func):
                 # task_func 是普通函数，在线程池中执行
-                await asyncio.to_thread(task_func, *args, **kwargs)
+                # 同步函数在线程池运行；取消 asyncio 外层任务并不会终止线程。
+                # 必须等待线程真实结束后才允许 done callback 回收并发槽位。
+                thread_task = asyncio.create_task(
+                    asyncio.to_thread(task_func, *args, **kwargs)
+                )
+                cancellation_requested = False
+                while True:
+                    try:
+                        await asyncio.shield(thread_task)
+                        break
+                    except asyncio.CancelledError:
+                        cancellation_requested = True
+                        if thread_task.done():
+                            break
+
+                if cancellation_requested:
+                    # 若线程本身也失败，取回其异常，避免静默吞掉工作线程错误。
+                    thread_task.result()
+                    raise asyncio.CancelledError
             else:
                 # 无效任务不能静默结束，否则调度包装层可能把它记录为成功。
                 raise TypeError(
