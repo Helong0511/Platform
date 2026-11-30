@@ -407,10 +407,10 @@ class PostbackNotifier:
                         )
                         if 'telegram' in channels and telegram_chat_id:
                             _schedule_fallback_notification(
-                                    conversion_id=conversion.id,
-                                    message=message,
-                                    telegram_chat_id=telegram_chat_id,
-                                )
+                                conversion_id=conversion.id,
+                                message=message,
+                                telegram_chat_id=telegram_chat_id,
+                            )
                 except Exception as e:
                     # Redis 操作失败时，降级为实时发送
                     logger.warning(
@@ -418,10 +418,10 @@ class PostbackNotifier:
                     )
                     if 'telegram' in channels and telegram_chat_id:
                         _schedule_fallback_notification(
-                                    conversion_id=conversion.id,
-                                    message=message,
-                                    telegram_chat_id=telegram_chat_id,
-                                )
+                            conversion_id=conversion.id,
+                            message=message,
+                            telegram_chat_id=telegram_chat_id,
+                        )
 
             # TODO: 支持其他渠道（email, sms, webhook）
             # 这里可以添加其他渠道的通知发送逻辑
