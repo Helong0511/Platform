@@ -51,6 +51,14 @@ return 1
 """
 
 _DEAD_LETTER_LUA = """
+-- 已迁移/已过期的旧 claim 应保持幂等，即使死信队列当前已满也返回未迁移。
+if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then
+    return 0
+end
+-- 死信达到上限时必须保留 processing 项，绝不能通过 LTRIM 静默丢弃旧死信。
+if redis.call('LLEN', KEYS[2]) >= tonumber(ARGV[4]) then
+    return -1
+end
 local removed = redis.call('ZREM', KEYS[1], ARGV[1])
 if removed == 0 then
     return 0
@@ -70,7 +78,6 @@ local dead = cjson.encode({
     failed_at_ms = now_ms
 })
 redis.call('LPUSH', KEYS[2], dead)
-redis.call('LTRIM', KEYS[2], 0, tonumber(ARGV[4]) - 1)
 return 1
 """
 
@@ -207,7 +214,10 @@ async def dead_letter_notification(
         test_clock_ms,
         max_entries,
     )
-    return int(result) == 1
+    result_code = int(result)
+    if result_code == -1:
+        raise RuntimeError("notification_dead_letter_capacity_exceeded")
+    return result_code == 1
 
 
 async def reclaim_expired_notifications(

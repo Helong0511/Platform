@@ -595,11 +595,22 @@ async def test_real_redis_notification_dead_letter_is_atomic_and_bounded():
         await redis.lpush(queue_key, '{"notification_id":"invalid"}')
         claim = await claim_notification(redis, queue_key, delivery_id="dead-1", now_ms=1000)
         assert claim is not None
+        # 死信容量已满时拒绝迁移，并保留 processing 证据，不能覆盖/丢弃旧死信。
+        await redis.lpush(dead_key, json.dumps({"id": "older-dead-letter"}))
+        with pytest.raises(RuntimeError, match="dead_letter_capacity_exceeded"):
+            await dead_letter_notification(
+                redis, queue_key, claim, reason="invalid_payload", now_ms=2000, max_entries=1
+            )
+        assert await redis.zcard(processing_key) == 1
+        assert len(await redis.lrange(dead_key, 0, -1)) == 1
+
+        # 运维清理出容量后可重试迁移；重复迁移仍然幂等。
+        await redis.delete(dead_key)
         assert await dead_letter_notification(
-            redis, queue_key, claim, reason="invalid_payload", now_ms=2000, max_entries=2
+            redis, queue_key, claim, reason="invalid_payload", now_ms=2500, max_entries=1
         ) is True
         assert await dead_letter_notification(
-            redis, queue_key, claim, reason="duplicate", now_ms=3000, max_entries=2
+            redis, queue_key, claim, reason="duplicate", now_ms=3000, max_entries=1
         ) is False
         assert await redis.zcard(processing_key) == 0
         entries = await redis.lrange(dead_key, 0, -1)
