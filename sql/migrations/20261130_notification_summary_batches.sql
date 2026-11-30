@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS notification_summary_batches (
     payload_json MEDIUMTEXT NOT NULL,
     message_text TEXT NULL,
     status VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'pending',
-    attempt_count INT UNSIGNED NOT NULL DEFAULT 0,
+    attempt_count INT NOT NULL DEFAULT 0,
     lease_token CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
     lease_expires_at DATETIME(6) NULL,
     telegram_message_id BIGINT NULL,
