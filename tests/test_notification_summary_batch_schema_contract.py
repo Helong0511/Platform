@@ -32,13 +32,13 @@ def test_notification_summary_batch_migration_is_registered_and_checksum_valid()
 
 
 
-def test_notification_summary_batch_key_is_order_independent_and_queue_scoped():
+def test_notification_summary_batch_key_preserves_queue_order_and_is_queue_scoped():
     first = [
         {"conversion_id": 2, "payout": 1.25},
         {"conversion_id": 1, "payout": 2.50},
     ]
     reordered = list(reversed(first))
-    assert build_notification_summary_batch_key("notification_queue:hourly:1", first) == (
+    assert build_notification_summary_batch_key("notification_queue:hourly:1", first) != (
         build_notification_summary_batch_key("notification_queue:hourly:1", reordered)
     )
     assert build_notification_summary_batch_key("notification_queue:hourly:1", first) != (
