@@ -427,7 +427,7 @@ async def test_queue_discovery_uses_bounded_scan_and_persists_cursor():
 
     assert redis.scan_calls == [(0, "notification_queue:hourly:*", consumer._MAX_QUEUE_SCAN_COUNT)]
     assert len(keys) == consumer._MAX_QUEUE_SCAN_COUNT
-    assert keys == [f"notification_queue:hourly:{i}" for i in range(consumer._MAX_QUEUE_SCAN_COUNT)]
+    assert keys == sorted(f"notification_queue:hourly:{i}" for i in range(consumer._MAX_QUEUE_SCAN_COUNT))
     assert redis.cursor == "37"
     assert redis.locked is False
 
