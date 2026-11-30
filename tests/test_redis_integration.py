@@ -24,6 +24,7 @@ from app.scheduler_module.notification_queue import (
     acknowledge_notification,
     claim_notification,
     dead_letter_notification,
+    extend_notification_lease,
     reclaim_expired_notifications,
 )
 from app.core.infrastructure.cache_advanced import DistributedLock
@@ -609,4 +610,68 @@ async def test_real_redis_notification_dead_letter_is_atomic_and_bounded():
         assert dead["reason"] == "invalid_payload"
     finally:
         await redis.delete(queue_key, processing_key, dead_key)
+        await redis.aclose()
+
+
+
+@pytest.mark.asyncio
+async def test_real_redis_notification_leases_use_redis_server_clock():
+    """领取、续租、回收和死信时间戳统一使用 Redis 服务端时钟。"""
+    from app.scheduler_module import notification_queue
+
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    queue_key = f"ci:notification-queue:clock:{uuid.uuid4().hex}"
+    processing_key = f"{queue_key}:processing"
+    dead_key = f"{queue_key}:dead_letter"
+    sequence_key = f"{queue_key}:claim_sequence"
+
+    try:
+        assert await redis.ping() is True
+        await redis.lpush(queue_key, "clock-sensitive-payload")
+
+        # 生产调用不传本机时间；租约截止时间必须落在 Redis TIME 的未来窗口内。
+        claim = await claim_notification(
+            redis, queue_key, delivery_id="server-clock-claim", lease_seconds=60
+        )
+        assert claim is not None
+        redis_seconds, redis_microseconds = await redis.time()
+        redis_now_ms = redis_seconds * 1000 + redis_microseconds // 1000
+        claim_score = float(await redis.zscore(processing_key, claim.envelope))
+        assert redis_now_ms + 58_000 <= claim_score <= redis_now_ms + 60_000
+
+        assert await extend_notification_lease(
+            redis, queue_key, claim, lease_seconds=90
+        ) is True
+        redis_seconds, redis_microseconds = await redis.time()
+        redis_now_ms = redis_seconds * 1000 + redis_microseconds // 1000
+        extended_score = float(await redis.zscore(processing_key, claim.envelope))
+        assert redis_now_ms + 88_000 <= extended_score <= redis_now_ms + 90_000
+
+        # 直接将该租约设为已过期；reclaim 不传 Worker 时间，必须按 Redis TIME 回收。
+        await redis.zadd(processing_key, {claim.envelope: redis_now_ms - 1})
+        assert await reclaim_expired_notifications(redis, queue_key, limit=10) == 1
+        assert await redis.rpop(queue_key) == "clock-sensitive-payload"
+
+        # 死信时间戳同样由 Redis TIME 生成，而不是 Worker 本机时间。
+        await redis.lpush(queue_key, "permanently-invalid")
+        dead_claim = await claim_notification(
+            redis, queue_key, delivery_id="server-clock-dead", lease_seconds=60
+        )
+        assert dead_claim is not None
+        assert await dead_letter_notification(
+            redis, queue_key, dead_claim, reason="invalid_payload"
+        ) is True
+        dead_entry = json.loads((await redis.lrange(dead_key, 0, -1))[0])
+        redis_seconds, redis_microseconds = await redis.time()
+        redis_now_ms = redis_seconds * 1000 + redis_microseconds // 1000
+        assert redis_now_ms - 2_000 <= dead_entry["failed_at_ms"] <= redis_now_ms
+        assert dead_entry["reason"] == "invalid_payload"
+
+        # 这些生产路径不能再依赖 Python time.time()。
+        assert "redis.call('TIME')" in notification_queue._CLAIM_LUA
+        assert "redis.call('TIME')" in notification_queue._EXTEND_LEASE_LUA
+        assert "redis.call('TIME')" in notification_queue._RECLAIM_EXPIRED_LUA
+        assert "redis.call('TIME')" in notification_queue._DEAD_LETTER_LUA
+    finally:
+        await redis.delete(queue_key, processing_key, dead_key, sequence_key)
         await redis.aclose()
