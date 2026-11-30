@@ -185,6 +185,33 @@ async def test_mysql_summary_batch_is_idempotent_and_send_state_is_fenced(monkey
             assert stored.status == "unknown"
             assert stored.last_error_type == "TimeoutError"
             assert stored.lease_token is None
+
+        async with factory() as db:
+            sent_batch = await batch_service.create_or_get_notification_summary_batch(
+                db,
+                batch_key="7" * 64,
+                queue_key="notification_queue:hourly:10",
+                frequency="hourly",
+                client_id=None,
+                product_id=None,
+                telegram_chat_id="ci-chat",
+                payloads=[{"conversion_id": 102}],
+                message_text="sent summary",
+            )
+            sent_batch_id = sent_batch.id
+        async with factory() as db:
+            sent_token = await batch_service.mark_notification_summary_sending(
+                db, batch_id=sent_batch_id, lease_seconds=30
+            )
+        async with factory() as db:
+            assert await batch_service.mark_notification_summary_sent(
+                db, batch_id=sent_batch_id, lease_token=sent_token, telegram_message_id=12345
+            ) is True
+            sent = await db.get(NotificationSummaryBatch, sent_batch_id)
+            assert sent.status == "sent"
+            assert sent.telegram_message_id == 12345
+            assert sent.sent_at is not None
+            assert sent.lease_token is None
     finally:
         await _drop_table(engine)
         await engine.dispose()
