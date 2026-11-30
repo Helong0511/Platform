@@ -128,8 +128,6 @@ async def test_mysql_notification_summary_batch_enforces_unique_key_and_state_ch
 @pytest.mark.asyncio
 async def test_mysql_summary_batch_is_idempotent_and_send_state_is_fenced():
     engine = _engine()
-    from datetime import datetime
-
     now = datetime(2026, 11, 30, 12, 0, 0)
     monkeypatch.setattr(batch_service, "get_app_now_naive", lambda: now)
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
@@ -222,8 +220,6 @@ async def test_mysql_summary_batch_is_idempotent_and_send_state_is_fenced():
 @pytest.mark.asyncio
 async def test_mysql_expired_sending_batch_becomes_unknown_not_pending():
     engine = _engine()
-    from datetime import datetime, timedelta
-
     now = datetime(2026, 11, 30, 12, 0, 0)
     monkeypatch.setattr(batch_service, "get_app_now_naive", lambda: now)
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

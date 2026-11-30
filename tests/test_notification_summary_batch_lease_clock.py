@@ -1,5 +1,6 @@
 """通知批次租约必须使用 MySQL 统一时钟，不能依赖 Worker 本机时间。"""
 import pytest
+from types import SimpleNamespace
 from sqlalchemy.dialects import mysql
 
 from app.scheduler_module import notification_summary_batches as batch_service
@@ -23,13 +24,18 @@ class _Database:
 
 
 def _compiled(db):
-    return [str(statement.compile(dialect=mysql.dialect())).upper() for statement in db.statements]
+    return [
+        str(statement.compile(dialect=mysql.dialect())).upper()
+        for statement in db.statements
+    ]
 
 
 @pytest.mark.asyncio
 async def test_mark_sending_uses_database_clock_for_lease_and_update(monkeypatch):
     db = _Database()
-    monkeypatch.setattr(batch_service.uuid, "uuid4", lambda: type("Token", (), {"hex": "a" * 32})())
+    monkeypatch.setattr(
+        batch_service.uuid, "uuid4", lambda: SimpleNamespace(hex="a" * 32)
+    )
 
     token = await batch_service.mark_notification_summary_sending(
         db, batch_id=7, lease_seconds=45
