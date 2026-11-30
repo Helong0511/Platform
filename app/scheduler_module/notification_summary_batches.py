@@ -78,6 +78,7 @@ async def create_or_get_notification_summary_batch(
     )
     batch = result.scalar_one()
     await db.commit()
+    await db.refresh(batch)
     return batch
 
 
