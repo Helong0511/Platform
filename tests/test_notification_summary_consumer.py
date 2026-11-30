@@ -181,6 +181,7 @@ async def test_malformed_queue_payload_is_dead_lettered_without_database_access(
     monkeypatch.setattr(consumer, "reconcile_expired_notification_summary_sends", reconcile)
     monkeypatch.setattr(consumer, "claim_notification", claim)
     monkeypatch.setattr(consumer, "dead_letter_notification", dead_letter)
+    monkeypatch.setattr(consumer, "reclaim_expired_notifications", AsyncMock(return_value=0))
 
     result = await consumer.process_notification_summary_frequency(
         object(), frequency="hourly"
@@ -188,4 +189,46 @@ async def test_malformed_queue_payload_is_dead_lettered_without_database_access(
 
     assert dead_letters == [("bad-json", "malformed_json")]
     assert result["success"] is True
+    assert claim_calls == 2
+
+
+
+@pytest.mark.asyncio
+async def test_expired_processing_claims_are_reclaimed_before_consumer_exits(monkeypatch):
+    class _Redis:
+        async def scan_iter(self, *, match):
+            assert match == "notification_queue:daily:*"
+            yield "notification_queue:daily:9"
+
+    redis = _Redis()
+    reclaim_results = iter([1, 0])
+    reclaim_calls = []
+    claim_calls = 0
+
+    async def get_redis():
+        return redis
+
+    async def reconcile(_db):
+        return 0
+
+    async def reclaim(_redis, queue_key, *, limit):
+        reclaim_calls.append((queue_key, limit))
+        return next(reclaim_results)
+
+    async def claim(_redis, _queue, **_kwargs):
+        nonlocal claim_calls
+        claim_calls += 1
+        return None
+
+    monkeypatch.setattr(consumer, "get_redis_client", get_redis)
+    monkeypatch.setattr(consumer, "reconcile_expired_notification_summary_sends", reconcile)
+    monkeypatch.setattr(consumer, "reclaim_expired_notifications", reclaim)
+    monkeypatch.setattr(consumer, "claim_notification", claim)
+
+    result = await consumer.process_notification_summary_frequency(
+        object(), frequency="daily"
+    )
+
+    assert result["success"] is True
+    assert len(reclaim_calls) == 2
     assert claim_calls == 2
