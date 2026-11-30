@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -41,6 +42,68 @@ from app.services.telegram_notification_service import TelegramNotificationServi
 logger = logging.getLogger(__name__)
 
 _MAX_CLAIMS_PER_QUEUE_PASS = 100
+_MAX_QUEUE_SCAN_COUNT = 100
+_QUEUE_SCAN_LOCK_SECONDS = 15
+_QUEUE_SCAN_RELEASE_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+
+async def _discover_notification_queue_keys(redis_client, frequency: str) -> list[str]:
+    """使用持久化 SCAN 游标分批发现队列；同一频率跨 Worker 串行推进游标。"""
+    cursor_key = f"notification_queue_scan:{frequency}:cursor"
+    lock_key = f"notification_queue_scan:{frequency}:lock"
+    lock_token = uuid.uuid4().hex
+    acquired = await redis_client.set(
+        lock_key, lock_token, nx=True, ex=_QUEUE_SCAN_LOCK_SECONDS
+    )
+    if not acquired:
+        # 另一个 Worker 正在推进相同游标；本轮不重复全量扫描。
+        return []
+
+    try:
+        raw_cursor = await redis_client.get(cursor_key)
+        try:
+            cursor = int(raw_cursor or 0)
+            if cursor < 0:
+                cursor = 0
+        except (TypeError, ValueError):
+            logger.warning("通知队列扫描游标无效，重置为 0: frequency=%s", frequency)
+            cursor = 0
+
+        next_cursor, raw_keys = await redis_client.scan(
+            cursor=cursor,
+            match=f"notification_queue:{frequency}:*",
+            count=_MAX_QUEUE_SCAN_COUNT,
+        )
+        # Redis COUNT 是提示而非硬上限；只处理有限数量的基础队列。
+        # 被本页截断的 key 会在游标完成一轮并回绕后再次被发现。
+        derived_suffixes = (":processing", ":dead_letter", ":claim_sequence")
+        queue_keys: set[str] = set()
+        for raw_key in raw_keys:
+            key = raw_key.decode() if isinstance(raw_key, bytes) else str(raw_key)
+            for suffix in derived_suffixes:
+                if key.endswith(suffix):
+                    queue_keys.add(key[:-len(suffix)])
+                    break
+            else:
+                queue_keys.add(key)
+            if len(queue_keys) >= _MAX_QUEUE_SCAN_COUNT:
+                break
+
+        # 先持久化下一游标，再释放分布式锁；崩溃只会延迟本页遗漏项到下一轮回绕，
+        # 不会让游标被并发 Worker 覆盖。
+        await redis_client.set(cursor_key, str(int(next_cursor)))
+        return sorted(queue_keys)
+    finally:
+        await redis_client.eval(
+            _QUEUE_SCAN_RELEASE_LUA, 1, lock_key, lock_token
+        )
+
+
 # 覆盖发送互斥锁最长等待、Telegram 网络/429 重试预算及数据库处理缓冲。
 _NOTIFICATION_LEASE_SECONDS = max(
     900,
@@ -287,21 +350,18 @@ async def process_notification_summary_frequency(
         )
         return result
 
-    pattern = f"notification_queue:{frequency}:*"
-    # 主列表在最后一条消息被 RPOP 后会被 Redis 自动删除；此时可能只剩 processing
-    # 或 claim_sequence/dead_letter 派生 key。必须反向发现基础队列 key，才能回收过期租约。
-    queue_keys: set[str] = set()
-    derived_suffixes = (":processing", ":dead_letter", ":claim_sequence")
-    async for raw_key in redis_client.scan_iter(match=pattern):
-        key = raw_key.decode() if isinstance(raw_key, bytes) else str(raw_key)
-        for suffix in derived_suffixes:
-            if key.endswith(suffix):
-                queue_keys.add(key[:-len(suffix)])
-                break
-        else:
-            queue_keys.add(key)
+    # 每次消费者调用只扫描一页；游标持久化在 Redis，同一频率由短租约锁串行推进。
+    # SCAN 会覆盖派生 key，反向还原基础队列，以便回收仅剩 processing 的租约。
+    try:
+        queue_keys = await _discover_notification_queue_keys(redis_client, frequency)
+    except Exception as exc:
+        result["success"] = False
+        result["errors"].append(
+            f"通知队列发现失败: error_type={type(exc).__name__}"
+        )
+        return result
 
-    for queue_key in sorted(queue_keys):
+    for queue_key in queue_keys:
         try:
             client_id_text = queue_key.rsplit(":", 1)[-1]
             if not client_id_text.isdigit() or int(client_id_text) <= 0:
