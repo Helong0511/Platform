@@ -225,3 +225,45 @@ async def test_scheduler_shutdown_fails_closed_when_task_queue_does_not_drain(mo
     monkeypatch.setattr(scheduler_module, "get_scheduler", lambda: _Scheduler())
     with pytest.raises(RuntimeError, match="必须保留任务依赖"):
         await scheduler_module.shutdown_scheduler()
+
+
+@pytest.mark.asyncio
+async def test_cancelling_sync_task_keeps_slot_until_worker_thread_exits():
+    """取消同步任务的 asyncio 包装器时，不得提前释放仍在运行的线程槽位。"""
+    import threading
+
+    queue = TaskQueue(max_concurrent_tasks=1, max_pending_tasks=1)
+    worker_started = threading.Event()
+    release_worker = threading.Event()
+    queued_started = asyncio.Event()
+
+    def blocking_sync_task():
+        worker_started.set()
+        release_worker.wait(timeout=5)
+
+    async def queued_task():
+        queued_started.set()
+
+    await queue.submit("blocking-sync", blocking_sync_task)
+    assert await asyncio.wait_for(asyncio.to_thread(worker_started.wait), timeout=2)
+    await queue.submit("queued", queued_task)
+
+    running_task = next(iter(queue.running_tasks))
+    running_task.cancel()
+
+    # 给取消信号和 done callback 一个事件循环调度机会；线程仍被阻塞。
+    await asyncio.sleep(0.05)
+    status = await queue.get_queue_status()
+    assert status["current_running"] == 1
+    assert status["queue_length"] == 1
+    assert not queued_started.is_set()
+    assert not running_task.done()
+
+    release_worker.set()
+    await asyncio.wait_for(queue.wait_for_completion(timeout=3), timeout=4)
+
+    status = await queue.get_queue_status()
+    assert queued_started.is_set()
+    assert status["current_running"] == 0
+    assert status["queue_length"] == 0
+    assert status["running_tasks"] == []
