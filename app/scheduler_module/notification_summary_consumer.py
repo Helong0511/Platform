@@ -175,7 +175,16 @@ async def _process_product_group(
         message_text=message_text,
     )
 
-    # 先持久化批次和完整 payload 快照，再 ACK Redis；数据库失败时租约到期后可恢复。
+    # 先持久化批次，再持久化 sending 租约；两者都成功后才 ACK Redis。
+    # 这样进程在 ACK 前崩溃会留下可恢复的 processing 项和 sending/unknown 账本，
+    # 不会出现“队列已 ACK、批次仍 pending、无人再触发发送”的静默丢失窗口。
+    if batch.status == "pending":
+        lease_token = await mark_notification_summary_sending(
+            db, batch_id=batch.id, lease_seconds=_NOTIFICATION_LEASE_SECONDS
+        )
+    else:
+        lease_token = None
+
     for claim in claims:
         if not await acknowledge_notification(redis_client, queue_key, claim):
             logger.warning(
@@ -183,13 +192,7 @@ async def _process_product_group(
                 batch.id,
             )
 
-    # 同一批次可能由另一个 Worker 处理，或已经发送/进入 unknown；只允许 pending 竞争发送租约。
-    if batch.status != "pending":
-        return
-
-    lease_token = await mark_notification_summary_sending(
-        db, batch_id=batch.id, lease_seconds=_NOTIFICATION_LEASE_SECONDS
-    )
+    # 另一个 Worker 已取得租约，或批次已进入终态；不能重复调用 Telegram。
     if not lease_token:
         return
 
