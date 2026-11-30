@@ -327,22 +327,25 @@ async def process_notification_summary_frequency(
             client_id = int(client_id_text)
             result["processed_clients"] += 1
 
-            while True:
-                # processing 租约到期后必须先回收到主队列；每轮有界回收，避免一次 Lua 长时间阻塞 Redis。
-                reclaimed = await reclaim_expired_notifications(
-                    redis_client, queue_key, limit=_MAX_CLAIMS_PER_QUEUE_PASS
+            # 整个队列在本次消费者调用中有总量上限；不能只限制单个批次，
+            # 否则持续有新消息进入时，下面的循环仍可能无限占用调度 Worker。
+            remaining_claim_budget = _MAX_CLAIMS_PER_QUEUE_PASS
+            while remaining_claim_budget > 0:
+                # processing 租约到期后先回收到主队列；单次 Lua 回收也有界。
+                await reclaim_expired_notifications(
+                    redis_client, queue_key, limit=remaining_claim_budget
                 )
                 claims: list[ClaimedNotification] = []
-                for _ in range(_MAX_CLAIMS_PER_QUEUE_PASS):
+                for _ in range(remaining_claim_budget):
                     claim = await claim_notification(
                         redis_client, queue_key, lease_seconds=_NOTIFICATION_LEASE_SECONDS
                     )
                     if claim is None:
                         break
                     claims.append(claim)
+                remaining_claim_budget -= len(claims)
                 if not claims:
-                    if reclaimed:
-                        continue
+                    # 本轮已尝试回收并领取；没有拿到工作就交给下一次调度，避免空转。
                     break
 
                 grouped: dict[tuple[int, str], list[tuple[ClaimedNotification, dict[str, Any]]]] = defaultdict(list)
