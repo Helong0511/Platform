@@ -1090,8 +1090,12 @@ async def lifespan(app: FastAPI):
         # 都必须停止并排空本进程的 TaskQueue。
         await shutdown_scheduler()
     except asyncio.CancelledError:
-        # 应用关闭时任务被取消是正常的，不需要记录错误
-        logger.debug("定时任务调度器关闭时任务被取消（正常关闭流程）")
+        # 排空期间被取消同样意味着任务完成状态未知，不能释放任务依赖。
+        scheduler_drain_failed = True
+        logger.error(
+            "[Worker PID:%s] 任务队列排空过程被取消；保留 Redis/数据库依赖",
+            worker_pid,
+        )
     except Exception as e:
         scheduler_drain_failed = True
         logger.error(
