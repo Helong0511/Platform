@@ -84,21 +84,22 @@ async def release_redis_scheduler_lock(task_name: str, token: Optional[str]) -> 
         return
     from app.core.redis_client import get_redis_client
 
-    redis = await get_redis_client()
-    if not redis:
-        return
-    key = f"{_REDIS_LOCK_PREFIX}{task_name}"
-    # Lua：比对 token 后删除，避免误删他人锁
-    script = """
-    if redis.call('GET', KEYS[1]) == ARGV[1] then
-        return redis.call('DEL', KEYS[1])
-    end
-    return 0
-    """
     try:
+        redis = await get_redis_client()
+        if not redis:
+            return
+        key = f"{_REDIS_LOCK_PREFIX}{task_name}"
+        # Lua：比对 token 后删除，避免误删他人锁
+        script = """
+        if redis.call('GET', KEYS[1]) == ARGV[1] then
+            return redis.call('DEL', KEYS[1])
+        end
+        return 0
+        """
         await redis.eval(script, 1, key, token)
     except Exception as exc:
-        logger.debug("释放 Redis 调度锁失败: task=%s error_type=%s", task_name, type(exc).__name__)
+        # 释放失败时依靠 TTL 自动过期；不能让清理异常覆盖任务结果或中断跳过路径。
+        logger.warning("释放 Redis 调度锁失败，将等待租约到期: task=%s error_type=%s", task_name, type(exc).__name__)
 
 # 时区配置（从统一配置读取）
 UTC_TZ = pytz.UTC
