@@ -306,7 +306,8 @@ async def process_notification_summary_frequency(
             client_id_text = queue_key.rsplit(":", 1)[-1]
             if not client_id_text.isdigit() or int(client_id_text) <= 0:
                 # unknown/格式异常队列也要领取并死信，不能静默留在队列中。
-                while True:
+                # 异常队列也必须遵守单轮处理上限，避免持续写入时无限占用调度 Worker。
+                for _ in range(_MAX_CLAIMS_PER_QUEUE_PASS):
                     reclaimed = await reclaim_expired_notifications(
                         redis_client, queue_key, limit=_MAX_CLAIMS_PER_QUEUE_PASS
                     )
