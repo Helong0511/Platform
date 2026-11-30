@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import json
+
 import asyncio
 import ipaddress
 import os
@@ -18,6 +20,12 @@ from redis.asyncio import Redis
 from app.core import short_link_click_counter as counter
 from app.core.cap.redis_counter import RedisCapManager
 from app.core.postback.notifier import _enqueue_notification_with_limit
+from app.scheduler_module.notification_queue import (
+    acknowledge_notification,
+    claim_notification,
+    dead_letter_notification,
+    reclaim_expired_notifications,
+)
 from app.core.infrastructure.cache_advanced import DistributedLock
 
 
@@ -517,4 +525,88 @@ async def test_real_redis_notification_queue_capacity_is_atomic(frequency, ttl_s
         assert await redis.lrange(queue_key, 0, -1) == before
     finally:
         await redis.delete(queue_key)
+        await redis.aclose()
+
+
+
+@pytest.mark.asyncio
+async def test_real_redis_notification_claim_is_atomic_and_ack_is_owner_scoped():
+    """并发消费者只能领取一次；ACK 只移除自己的 processing 信封。"""
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    queue_key = f"ci:notification-queue:hourly:{uuid.uuid4().hex}"
+    processing_key = f"{queue_key}:processing"
+    try:
+        assert await redis.ping() is True
+        await redis.lpush(queue_key, '{"notification_id":"oldest"}')
+        claims = await asyncio.gather(*(
+            claim_notification(redis, queue_key, delivery_id=f"worker-{i}", now_ms=1000)
+            for i in range(12)
+        ))
+        claimed = [item for item in claims if item is not None]
+        assert len(claimed) == 1
+        assert claimed[0].payload == '{"notification_id":"oldest"}'
+        assert await redis.zcard(processing_key) == 1
+        assert await acknowledge_notification(redis, queue_key, claimed[0]) is True
+        assert await acknowledge_notification(redis, queue_key, claimed[0]) is False
+        assert await redis.zcard(processing_key) == 0
+    finally:
+        await redis.delete(queue_key, processing_key, f"{queue_key}:dead_letter", f"{queue_key}:claim_sequence")
+        await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_real_redis_notification_expired_lease_reclaims_in_original_fifo_order():
+    """过期 processing 租约回收后，主队列仍按旧生产者 FIFO 方向消费。"""
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    queue_key = f"ci:notification-queue:daily:{uuid.uuid4().hex}"
+    processing_key = f"{queue_key}:processing"
+    try:
+        assert await redis.ping() is True
+        # 生产者 LPUSH；消费者 RPOP，因此 first 是最旧消息。
+        await redis.lpush(queue_key, "oldest")
+        await redis.lpush(queue_key, "middle")
+        await redis.lpush(queue_key, "newest")
+        first = await claim_notification(redis, queue_key, delivery_id="first", now_ms=1000)
+        second = await claim_notification(redis, queue_key, delivery_id="second", now_ms=1000)
+        assert first.payload == "oldest"
+        assert second.payload == "middle"
+        assert await reclaim_expired_notifications(
+            redis, queue_key, now_ms=1000 + 301000, limit=10
+        ) == 2
+        assert await redis.zcard(processing_key) == 0
+        assert await redis.rpop(queue_key) == "oldest"
+        assert await redis.rpop(queue_key) == "middle"
+        assert await redis.rpop(queue_key) == "newest"
+    finally:
+        await redis.delete(queue_key, processing_key, f"{queue_key}:dead_letter")
+        await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_real_redis_notification_dead_letter_is_atomic_and_bounded():
+    """永久失败消息原子移入有界死信队列，不能重复移入。"""
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    queue_key = f"ci:notification-queue:hourly:{uuid.uuid4().hex}"
+    processing_key = f"{queue_key}:processing"
+    dead_key = f"{queue_key}:dead_letter"
+    try:
+        assert await redis.ping() is True
+        await redis.lpush(queue_key, '{"notification_id":"invalid"}')
+        claim = await claim_notification(redis, queue_key, delivery_id="dead-1", now_ms=1000)
+        assert claim is not None
+        assert await dead_letter_notification(
+            redis, queue_key, claim, reason="invalid_payload", now_ms=2000, max_entries=2
+        ) is True
+        assert await dead_letter_notification(
+            redis, queue_key, claim, reason="duplicate", now_ms=3000, max_entries=2
+        ) is False
+        assert await redis.zcard(processing_key) == 0
+        entries = await redis.lrange(dead_key, 0, -1)
+        assert len(entries) == 1
+        dead = json.loads(entries[0])
+        assert dead["id"] == "dead-1"
+        assert dead["payload"] == '{"notification_id":"invalid"}'
+        assert dead["reason"] == "invalid_payload"
+    finally:
+        await redis.delete(queue_key, processing_key, dead_key)
         await redis.aclose()
