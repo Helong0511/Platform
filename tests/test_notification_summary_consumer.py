@@ -475,3 +475,63 @@ async def test_queue_discovery_does_not_commit_cursor_after_lock_lease_is_lost()
     keys = await consumer._discover_notification_queue_keys(redis, "hourly")
     assert keys == []
     assert redis.cursor == "123"
+
+
+@pytest.mark.asyncio
+async def test_total_claim_budget_bounds_work_across_many_queues(monkeypatch):
+    queue_keys = [f"notification_queue:hourly:{client_id}" for client_id in range(1, 21)]
+    per_queue_claims = {}
+    total_claims = 0
+    total_dead_letters = 0
+
+    async def get_redis():
+        return object()
+
+    async def reconcile(_db):
+        return 0
+
+    async def discover(_redis, _frequency):
+        return queue_keys
+
+    async def reclaim(_redis, _queue_key, *, limit):
+        assert limit <= consumer._MAX_CLAIMS_PER_QUEUE_PASS
+        return 0
+
+    async def claim(_redis, queue_key, **_kwargs):
+        nonlocal total_claims
+        count = per_queue_claims.get(queue_key, 0)
+        if count >= consumer._MAX_CLAIMS_PER_QUEUE_PASS:
+            return None
+        per_queue_claims[queue_key] = count + 1
+        total_claims += 1
+        return ClaimedNotification(
+            delivery_id=f"{queue_key}-{count}",
+            payload="{not-json",
+            envelope=f'{{"id":"{queue_key}-{count}"}}',
+        )
+
+    async def dead_letter(_redis, _queue_key, _claim, *, reason, **_kwargs):
+        nonlocal total_dead_letters
+        assert reason == "malformed_json"
+        total_dead_letters += 1
+        return True
+
+    monkeypatch.setattr(consumer, "get_redis_client", get_redis)
+    monkeypatch.setattr(consumer, "_discover_notification_queue_keys", discover)
+    monkeypatch.setattr(consumer, "reconcile_expired_notification_summary_sends", reconcile)
+    monkeypatch.setattr(consumer, "reclaim_expired_notifications", reclaim)
+    monkeypatch.setattr(consumer, "claim_notification", claim)
+    monkeypatch.setattr(consumer, "dead_letter_notification", dead_letter)
+
+    result = await consumer.process_notification_summary_frequency(
+        object(), frequency="hourly"
+    )
+
+    assert total_claims == consumer._MAX_CLAIMS_PER_CONSUMER_PASS
+    assert total_dead_letters == consumer._MAX_CLAIMS_PER_CONSUMER_PASS
+    assert len(per_queue_claims) == len(queue_keys)
+    assert set(per_queue_claims.values()) == {
+        consumer._MAX_CLAIMS_PER_CONSUMER_PASS // len(queue_keys)
+    }
+    assert result["processed_clients"] == len(per_queue_claims)
+    assert result["success"] is True
