@@ -1,10 +1,11 @@
-import json
 """真实 Redis 隔离集成测试：验证短链接计数 Lua 脚本的原子行为。
 
 仅在 CI 临时 Redis service 或显式隔离测试 Redis 中运行；
 没有 REDIS_INTEGRATION_URL 时自动跳过，绝不读取应用生产配置。
 """
 from __future__ import annotations
+
+import json
 
 import asyncio
 import ipaddress
