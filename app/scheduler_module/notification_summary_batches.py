@@ -21,12 +21,10 @@ from app.models.postback import NotificationSummaryBatch
 
 def build_notification_summary_batch_key(queue_key: str, payloads: Iterable[dict[str, Any]]) -> str:
     """按队列 key 与完整 payload 快照生成稳定幂等键。"""
-    canonical_payloads = sorted(
-        (
-            json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-            for item in payloads
-        )
-    )
+    canonical_payloads = [
+        json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        for item in payloads
+    ]
     canonical = json.dumps(
         {"queue_key": queue_key, "payloads": canonical_payloads},
         ensure_ascii=False,
