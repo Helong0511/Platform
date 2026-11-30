@@ -345,8 +345,7 @@ async def process_notification_summary_frequency(
                     claims.append(claim)
                 remaining_claim_budget -= len(claims)
                 if not claims:
-                    if reclaimed and remaining_claim_budget > 0:
-                        continue
+                    # 本轮已尝试回收并领取；没有拿到工作就交给下一次调度，避免空转。
                     break
 
                 grouped: dict[tuple[int, str], list[tuple[ClaimedNotification, dict[str, Any]]]] = defaultdict(list)
