@@ -20,6 +20,7 @@ from app.scheduler_module.notification_queue import (
     acknowledge_notification,
     claim_notification,
     dead_letter_notification,
+    extend_notification_lease,
     reclaim_expired_notifications,
 )
 from app.scheduler_module.notification_summary_batches import (
@@ -300,6 +301,10 @@ async def process_notification_summary_frequency(
             result["processed_clients"] += 1
 
             while True:
+                # processing 租约到期后必须先回收到主队列；每轮有界回收，避免一次 Lua 长时间阻塞 Redis。
+                reclaimed = await reclaim_expired_notifications(
+                    redis_client, queue_key, limit=_MAX_CLAIMS_PER_QUEUE_PASS
+                )
                 claims: list[ClaimedNotification] = []
                 for _ in range(_MAX_CLAIMS_PER_QUEUE_PASS):
                     claim = await claim_notification(
@@ -309,6 +314,8 @@ async def process_notification_summary_frequency(
                         break
                     claims.append(claim)
                 if not claims:
+                    if reclaimed:
+                        continue
                     break
 
                 grouped: dict[tuple[int, str], list[tuple[ClaimedNotification, dict[str, Any]]]] = defaultdict(list)
@@ -355,6 +362,25 @@ async def process_notification_summary_frequency(
                     group_claims = [item[0] for item in items]
                     group_payloads = [item[1] for item in items]
                     try:
+                        # 前面可能处理了其他分组；发送前续租，失去任一成员租约就不触碰该批次。
+                        renewed = []
+                        for claim in group_claims:
+                            renewed.append(
+                                await extend_notification_lease(
+                                    redis_client,
+                                    queue_key,
+                                    claim,
+                                    lease_seconds=_NOTIFICATION_LEASE_SECONDS,
+                                )
+                            )
+                        if not all(renewed):
+                            logger.warning(
+                                "通知分组租约已失效，跳过本轮处理: client_id=%s product_id=%s",
+                                client_id,
+                                product_id,
+                            )
+                            continue
+
                         await _process_product_group(
                             db,
                             redis_client,
