@@ -146,6 +146,32 @@ async def test_cancelling_running_task_releases_slot_and_starts_queued_task():
     assert status["queue_length"] == 0
     assert status["running_tasks"] == []
 
+@pytest.mark.asyncio
+async def test_cancelling_task_before_coroutine_starts_releases_slot():
+    """任务在首次调度前被取消，也必须释放运行槽位并推进队列。"""
+    queue = TaskQueue(max_concurrent_tasks=1, max_pending_tasks=1)
+    completed = []
+
+    async def never_started():
+        completed.append("unexpected")
+
+    async def queued_task():
+        completed.append("queued")
+
+    await queue.submit("cancel-before-start", never_started)
+    running_task = next(iter(queue.running_tasks))
+    await queue.submit("queued", queued_task)
+
+    # 不让出事件循环，确保第一个协程体尚未获得执行机会。
+    running_task.cancel()
+    await asyncio.wait_for(queue.wait_for_completion(timeout=2), timeout=3)
+
+    status = await queue.get_queue_status()
+    assert completed == ["queued"]
+    assert status["current_running"] == 0
+    assert status["queue_length"] == 0
+    assert status["running_tasks"] == []
+
 
 @pytest.mark.asyncio
 async def test_invalid_task_callable_is_recorded_as_failure(monkeypatch):
