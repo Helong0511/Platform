@@ -226,3 +226,43 @@ async def test_release_task_lock_does_not_release_new_run_from_same_pid(monkeypa
     assert record.run_count == 8
     assert db.committed is False
     assert db.rolled_back is True
+
+
+
+@pytest.mark.asyncio
+async def test_scheduler_skips_execution_when_task_config_query_fails(monkeypatch):
+    """任务配置查询异常时必须失败关闭，不得绕过配置检查进入执行队列。"""
+    class _BrokenSession:
+        closed = False
+
+        async def execute(self, statement):
+            raise RuntimeError("database query failed")
+
+        async def close(self):
+            self.closed = True
+
+    db = _BrokenSession()
+    queued = []
+    skipped = []
+
+    monkeypatch.setattr(scheduler, "AsyncSessionLocal", lambda: db)
+    monkeypatch.setattr(scheduler, "is_scheduler_shutting_down", lambda: False)
+
+    async def submit_task_to_queue(**kwargs):
+        queued.append(kwargs)
+
+    monkeypatch.setattr(scheduler, "submit_task_to_queue", submit_task_to_queue)
+    monkeypatch.setattr(
+        scheduler,
+        "log_scheduled_task_skip",
+        lambda task_name, reason, **kwargs: skipped.append((task_name, reason, kwargs)),
+    )
+
+    await scheduler.execute_task_with_lock("config-query-failure", lambda: None)
+
+    assert db.closed is True
+    assert queued == []
+    assert len(skipped) == 1
+    assert skipped[0][0] == "config-query-failure"
+    assert skipped[0][1] == "任务配置查询失败，安全拒绝本次调度"
+    assert skipped[0][2]["detail"] == "error_type=RuntimeError"
