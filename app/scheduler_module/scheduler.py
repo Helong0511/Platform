@@ -64,7 +64,6 @@ from app.scheduler_module.task_registry import (
 from app.scheduler_module.task_result_registry import get_task_result, auto_register_task_results
 from app.scheduler_module.task_result_store import get_task_result as get_store_task_result
 from app.core.config import settings
-from app.core.db_errors import is_database_unreachable_error
 from app.core.utils import get_app_now_naive, get_app_now_sql_expression, APP_TIMEZONE
 from app.core.database import AsyncSessionLocal
 from app.models.models import ScheduledTask
@@ -300,15 +299,14 @@ async def execute_task_with_lock(
         else:
             cron_expression = task_record.cron_expression
     except Exception as e:
-        if is_database_unreachable_error(e):
-            log_scheduled_task_skip(
-                task_name,
-                "数据库不可用",
-                detail=f"error_type={type(e).__name__}",
-            )
-            return
-        logger.warning("查询任务信息失败，将直接执行: error_type=%s", type(e).__name__)
-        cron_expression = None
+        # 任务配置、运行状态或数据库时钟读取失败时，配置状态未知。
+        # 必须失败关闭，不能绕过进程分配检查继续执行任务。
+        log_scheduled_task_skip(
+            task_name,
+            "任务配置查询失败，安全拒绝本次调度",
+            detail=f"error_type={type(e).__name__}",
+        )
+        return
     finally:
         await db.close()
 
