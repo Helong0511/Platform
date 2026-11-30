@@ -215,6 +215,7 @@ async def _process_product_group(
                 result["sent_notifications"] += 1
             else:
                 # 租约已失效时不能覆盖其他 Worker/恢复器的状态。
+                result["success"] = False
                 result["errors"].append(
                     f"Telegram 已返回成功但批次 ACK 未确认: batch_id={batch.id}"
                 )
@@ -225,6 +226,7 @@ async def _process_product_group(
                 lease_token=lease_token,
                 error_type="telegram_send_result_not_confirmed",
             )
+            result["success"] = False
             result["errors"].append(
                 f"Telegram 发送结果未确认，已转 unknown: batch_id={batch.id}"
             )
@@ -240,6 +242,7 @@ async def _process_product_group(
             logger.exception(
                 "持久化 Telegram unknown 状态失败: batch_id=%s", batch.id
             )
+        result["success"] = False
         result["errors"].append(
             f"Telegram 发送状态不确定: batch_id={batch.id}, error_type={type(exc).__name__}"
         )
@@ -410,12 +413,14 @@ async def process_notification_summary_frequency(
                             client_id,
                             product_id,
                         )
+                        result["success"] = False
                         result["errors"].append(
                             f"通知分组处理失败: client_id={client_id}, product_id={product_id}, "
                             f"error_type={type(exc).__name__}"
                         )
         except Exception as exc:
             logger.exception("通知队列处理失败: frequency=%s, queue_key=%s", frequency, queue_key)
+            result["success"] = False
             result["errors"].append(
                 f"通知队列处理失败: queue_key={queue_key}, error_type={type(exc).__name__}"
             )
