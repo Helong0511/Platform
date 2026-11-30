@@ -403,23 +403,27 @@ async def test_queue_discovery_uses_bounded_scan_and_persists_cursor():
             keys.extend(f"notification_queue:hourly:{i}:processing" for i in range(250))
             return 37, keys
 
-        async def eval(self, _script, numkeys, key, token):
+        async def eval(self, script, numkeys, *args):
+            if "SET', KEYS[2]" in script:
+                assert numkeys == 2
+                lock_key, cursor_key, token, next_cursor = args
+                assert lock_key == "notification_queue_scan:hourly:lock"
+                assert cursor_key == "notification_queue_scan:hourly:cursor"
+                if not self.locked or token != self.lock_token:
+                    return 0
+                self.cursor = next_cursor
+                self.locked = False
+                return 1
             assert numkeys == 1
-            assert key == "notification_queue_scan:hourly:lock"
-            assert token == self.lock_token
+            assert args[0] == "notification_queue_scan:hourly:lock"
+            assert args[1] == self.lock_token
             self.locked = False
             return 1
-
-        async def set_cursor(self, value):
-            self.cursor = value
 
     redis = _Redis()
     original_set = redis.set
 
     async def set_with_cursor(key, value, *, nx=False, ex=None):
-        if key.endswith(":cursor"):
-            await redis.set_cursor(value)
-            return True
         return await original_set(key, value, nx=nx, ex=ex)
 
     redis.set = set_with_cursor
@@ -443,3 +447,31 @@ async def test_queue_discovery_skips_scan_when_another_worker_holds_cursor_lock(
 
     keys = await consumer._discover_notification_queue_keys(_Redis(), "daily")
     assert keys == []
+
+
+@pytest.mark.asyncio
+async def test_queue_discovery_does_not_commit_cursor_after_lock_lease_is_lost():
+    class _Redis:
+        def __init__(self):
+            self.cursor = "123"
+            self.locked = True
+
+        async def set(self, *_args, **_kwargs):
+            return True
+
+        async def get(self, _key):
+            return self.cursor
+
+        async def scan(self, **_kwargs):
+            return 456, ["notification_queue:hourly:42"]
+
+        async def eval(self, script, numkeys, *args):
+            if "SET', KEYS[2]" in script:
+                # 模拟扫描期间锁过期并被其他 Worker 接管；旧 Worker 的 token 不再有效。
+                return 0
+            return 0
+
+    redis = _Redis()
+    keys = await consumer._discover_notification_queue_keys(redis, "hourly")
+    assert keys == []
+    assert redis.cursor == "123"
