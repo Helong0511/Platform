@@ -194,7 +194,8 @@ async def test_malformed_queue_payload_is_dead_lettered_without_database_access(
 
     assert dead_letters == [("bad-json", "malformed_json")]
     assert result["success"] is True
-    assert claim_calls == 2
+    # 每轮先尝试最多 100 次 claim；坏消息死信后，下一轮再确认队列为空。
+    assert claim_calls == 3
 
 
 
