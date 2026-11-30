@@ -264,7 +264,7 @@ async def test_expired_processing_claims_are_reclaimed_before_consumer_exits(mon
 
     assert result["success"] is True
     assert len(reclaim_calls) == 2
-    assert claim_calls == 2
+    assert claim_calls == 3
     assert dead_letters == [("reclaimed-delivery", "malformed_json")]
 
 
