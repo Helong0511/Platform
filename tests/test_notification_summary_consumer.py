@@ -222,6 +222,7 @@ async def test_expired_processing_claims_are_reclaimed_before_consumer_exits(mon
             yield "notification_queue:daily:9:processing"
 
     redis = _Redis()
+    reclaim_results = iter([1, 0])
     reclaim_calls = []
     claim_calls = 0
     dead_letters = []
@@ -234,7 +235,7 @@ async def test_expired_processing_claims_are_reclaimed_before_consumer_exits(mon
 
     async def reclaim(_redis, queue_key, *, limit):
         reclaim_calls.append((queue_key, limit))
-        return 1
+        return next(reclaim_results)
 
     async def claim(_redis, _queue, **_kwargs):
         nonlocal claim_calls
@@ -262,7 +263,7 @@ async def test_expired_processing_claims_are_reclaimed_before_consumer_exits(mon
     )
 
     assert result["success"] is True
-    assert len(reclaim_calls) == 1
+    assert len(reclaim_calls) == 2
     assert claim_calls == 2
     assert dead_letters == [("reclaimed-delivery", "malformed_json")]
 
