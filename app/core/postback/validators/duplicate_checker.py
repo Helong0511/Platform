@@ -7,7 +7,7 @@
 import logging
 from typing import Optional
 
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,10 +33,20 @@ class DuplicateChecker:
             return False
 
         normalized_event = normalize_event_name(event_name)
+        event_identity = PostbackConversion.event_name == normalized_event
+        if normalized_event == "default":
+            # 兼容历史 NULL/空白事件名；MySQL 复合唯一键允许多条 NULL，
+            # 不能只依赖 (platform, conversion_id, event_name) 唯一约束。
+            event_identity = or_(
+                event_identity,
+                PostbackConversion.event_name.is_(None),
+                func.trim(PostbackConversion.event_name) == "",
+            )
+
         identity = (
             PostbackConversion.platform == platform,
             PostbackConversion.conversion_id == conversion_id,
-            PostbackConversion.event_name == normalized_event,
+            event_identity,
         )
 
         # 兼容历史正式转化；其唯一约束仍是最终防线。
