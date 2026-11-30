@@ -1,7 +1,7 @@
 -- 持久化 hourly/daily 汇总通知批次与 Telegram 外部发送不确定状态。
 -- 状态进入 sending 后若进程崩溃，不自动重发；后续 reconciler 必须转 unknown 等待人工核实。
 CREATE TABLE IF NOT EXISTS notification_summary_batches (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    id BIGINT NOT NULL AUTO_INCREMENT,
     batch_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     queue_key VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     frequency VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
