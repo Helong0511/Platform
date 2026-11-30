@@ -1122,7 +1122,13 @@ async def lifespan(app: FastAPI):
             logger.warning(f"关闭Redis连接时出现错误: {e}")
 
     try:
-        telegram_enabled = getattr(settings, 'TELEGRAM_ENABLE', True)
+        telegram_enabled = getattr(settings, 'TELEGRAM_ENABLE', True) and not scheduler_drain_failed
+        if scheduler_drain_failed:
+            logger.critical(
+                "[Worker PID:%s] 因任务队列排空失败，跳过 Telegram Bot 停止与 Bot 锁释放；"
+                "由进程退出统一回收资源",
+                worker_pid,
+            )
         if telegram_enabled:
             try:
                 await asyncio.to_thread(notify_service_stopped)
