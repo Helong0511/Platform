@@ -8,14 +8,13 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import timedelta
 from typing import Any, Iterable
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import get_app_now_naive
+from app.core.utils import get_app_now_naive, get_app_now_sql_expression
 from app.models.postback import NotificationSummaryBatch
 
 
@@ -89,8 +88,8 @@ async def mark_notification_summary_sending(
     """仅 pending 可领取；先提交 sending 状态，再允许调用 Telegram。"""
     if lease_seconds <= 0:
         raise ValueError("lease_seconds 必须大于 0")
-    now = get_app_now_naive()
     token = uuid.uuid4().hex
+    # 租约必须使用数据库统一时钟，不能依赖不同 Worker 的本机时钟。
     result = await db.execute(
         update(NotificationSummaryBatch)
         .where(
@@ -101,8 +100,8 @@ async def mark_notification_summary_sending(
             status="sending",
             attempt_count=NotificationSummaryBatch.attempt_count + 1,
             lease_token=token,
-            lease_expires_at=now + timedelta(seconds=lease_seconds),
-            updated_at=now,
+            lease_expires_at=get_app_now_sql_expression(lease_seconds),
+            updated_at=get_app_now_sql_expression(),
             last_error_type=None,
         )
     )
@@ -118,7 +117,6 @@ async def mark_notification_summary_sent(
     telegram_message_id: int | None = None,
 ) -> bool:
     """只有持有当前租约令牌的 Worker 才能确认 sent。"""
-    now = get_app_now_naive()
     result = await db.execute(
         update(NotificationSummaryBatch)
         .where(
@@ -128,11 +126,11 @@ async def mark_notification_summary_sent(
         )
         .values(
             status="sent",
-            sent_at=now,
+            sent_at=get_app_now_sql_expression(),
             telegram_message_id=telegram_message_id,
             lease_token=None,
             lease_expires_at=None,
-            updated_at=now,
+            updated_at=get_app_now_sql_expression(),
             last_error_type=None,
         )
     )
@@ -148,7 +146,6 @@ async def mark_notification_summary_unknown(
     error_type: str,
 ) -> bool:
     """外部发送结果不确定时终止自动重发，等待人工核实。"""
-    now = get_app_now_naive()
     safe_error_type = (error_type or "unknown")[:128]
     result = await db.execute(
         update(NotificationSummaryBatch)
@@ -161,7 +158,7 @@ async def mark_notification_summary_unknown(
             status="unknown",
             lease_token=None,
             lease_expires_at=None,
-            updated_at=now,
+            updated_at=get_app_now_sql_expression(),
             last_error_type=safe_error_type,
         )
     )
@@ -173,18 +170,19 @@ async def reconcile_expired_notification_summary_sends(
     db: AsyncSession,
 ) -> int:
     """将过期 sending 标记为 unknown；绝不重新入 pending 或自动重发。"""
-    now = get_app_now_naive()
+    # 比较和更新时间都使用数据库时钟，避免时钟漂移导致租约被提前或延后回收。
+    db_now = get_app_now_sql_expression()
     result = await db.execute(
         update(NotificationSummaryBatch)
         .where(
             NotificationSummaryBatch.status == "sending",
-            NotificationSummaryBatch.lease_expires_at <= now,
+            NotificationSummaryBatch.lease_expires_at <= db_now,
         )
         .values(
             status="unknown",
             lease_token=None,
             lease_expires_at=None,
-            updated_at=now,
+            updated_at=db_now,
             last_error_type="lease_expired_during_send",
         )
     )
