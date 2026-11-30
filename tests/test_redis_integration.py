@@ -626,6 +626,53 @@ async def test_real_redis_notification_dead_letter_is_atomic_and_bounded():
 
 
 @pytest.mark.asyncio
+async def test_real_redis_consumer_recovers_when_only_processing_key_remains(monkeypatch):
+    """主列表因 RPOP 变空被 Redis 删除后，消费者仍能从 processing key 发现并回收。"""
+    from app.scheduler_module import notification_summary_consumer as consumer
+
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    queue_key = f"notification_queue:hourly:{uuid.uuid4().int % 900000000 + 100000000}"
+    processing_key = f"{queue_key}:processing"
+    dead_key = f"{queue_key}:dead_letter"
+    sequence_key = f"{queue_key}:claim_sequence"
+    try:
+        assert await redis.ping() is True
+        await redis.lpush(queue_key, "{malformed")
+        claim = await claim_notification(redis, queue_key, delivery_id="expired-only-processing")
+        assert claim is not None
+        assert await redis.exists(queue_key) == 0
+        assert await redis.exists(processing_key) == 1
+
+        # 让租约立即过期；消费者只能通过派生 key 反向发现基础队列。
+        await redis.zadd(processing_key, {claim.envelope: 1})
+
+        async def isolated_redis():
+            return redis
+
+        async def no_db_reconciliation(_db):
+            return 0
+
+        monkeypatch.setattr(consumer, "get_redis_client", isolated_redis)
+        monkeypatch.setattr(
+            consumer, "reconcile_expired_notification_summary_sends", no_db_reconciliation
+        )
+        result = await consumer.process_notification_summary_frequency(
+            object(), frequency="hourly"
+        )
+
+        assert result["success"] is True
+        assert await redis.zcard(processing_key) == 0
+        dead_entries = await redis.lrange(dead_key, 0, -1)
+        assert len(dead_entries) == 1
+        dead_entry = json.loads(dead_entries[0])
+        # 租约回收后重新领取会生成新的 delivery id；应验证原始消息体未丢失。
+        assert dead_entry["payload"] == "{malformed"
+    finally:
+        await redis.delete(queue_key, processing_key, dead_key, sequence_key)
+        await redis.aclose()
+
+
+@pytest.mark.asyncio
 async def test_real_redis_notification_leases_use_redis_server_clock():
     """领取、续租、回收和死信时间戳统一使用 Redis 服务端时钟。"""
     from app.scheduler_module import notification_queue

@@ -218,7 +218,8 @@ async def test_expired_processing_claims_are_reclaimed_before_consumer_exits(mon
     class _Redis:
         async def scan_iter(self, *, match):
             assert match == "notification_queue:daily:*"
-            yield "notification_queue:daily:9"
+            # 最后一条消息已被 RPOP，Redis 删除空主列表；只剩 processing key。
+            yield "notification_queue:daily:9:processing"
 
     redis = _Redis()
     reclaim_results = iter([1, 0])

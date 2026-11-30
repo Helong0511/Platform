@@ -288,15 +288,20 @@ async def process_notification_summary_frequency(
         return result
 
     pattern = f"notification_queue:{frequency}:*"
-    queue_keys = []
+    # 主列表在最后一条消息被 RPOP 后会被 Redis 自动删除；此时可能只剩 processing
+    # 或 claim_sequence/dead_letter 派生 key。必须反向发现基础队列 key，才能回收过期租约。
+    queue_keys: set[str] = set()
+    derived_suffixes = (":processing", ":dead_letter", ":claim_sequence")
     async for raw_key in redis_client.scan_iter(match=pattern):
         key = raw_key.decode() if isinstance(raw_key, bytes) else str(raw_key)
-        # 派生 processing/dead-letter/sequence key 也匹配原前缀，必须排除，避免把 ZSET 当主队列消费。
-        if key.endswith((":processing", ":dead_letter", ":claim_sequence")):
-            continue
-        queue_keys.append(key)
+        for suffix in derived_suffixes:
+            if key.endswith(suffix):
+                queue_keys.add(key[:-len(suffix)])
+                break
+        else:
+            queue_keys.add(key)
 
-    for queue_key in queue_keys:
+    for queue_key in sorted(queue_keys):
         try:
             client_id_text = queue_key.rsplit(":", 1)[-1]
             if not client_id_text.isdigit() or int(client_id_text) <= 0:
