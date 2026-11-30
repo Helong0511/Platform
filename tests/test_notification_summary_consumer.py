@@ -158,9 +158,13 @@ async def test_malformed_queue_payload_is_dead_lettered_without_database_access(
         async def scan_iter(self, *, match):
             assert match == "notification_queue:hourly:*"
             yield "notification_queue:hourly:5"
+            yield "notification_queue:hourly:5:processing"
+            yield "notification_queue:hourly:5:dead_letter"
+            yield "notification_queue:hourly:5:claim_sequence"
 
     redis = _Redis()
     claim_calls = 0
+    claim_queues = []
 
     async def get_redis():
         return redis
@@ -168,9 +172,10 @@ async def test_malformed_queue_payload_is_dead_lettered_without_database_access(
     async def reconcile(_db):
         return 0
 
-    async def claim(_redis, _queue, **_kwargs):
+    async def claim(_redis, queue, **_kwargs):
         nonlocal claim_calls
         claim_calls += 1
+        claim_queues.append(queue)
         return claim if claim_calls == 1 else None
 
     async def dead_letter(_redis, _queue, current_claim, *, reason, **_kwargs):
