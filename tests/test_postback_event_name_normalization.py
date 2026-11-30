@@ -261,3 +261,36 @@ async def test_pipeline_passes_canonical_event_name_into_deduction_identity(monk
         "conversion_id": "conversion-1",
         "event_name": "default",
     }
+
+@pytest.mark.asyncio
+async def test_duplicate_checker_matches_legacy_null_and_blank_default_events():
+    db = _QueryCaptureDB()
+
+    duplicate = await DuplicateChecker.is_duplicate(
+        platform="partner_a",
+        conversion_id="conversion-legacy-null",
+        event_name=None,
+        db=db,
+    )
+
+    assert duplicate is False
+    sql = str(db.statements[0]).upper()
+    assert "IS NULL" in sql
+    assert "TRIM(" in sql
+    assert "default" in db.statements[0].compile().params.values()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_checker_keeps_named_events_exact_match_only():
+    db = _QueryCaptureDB()
+
+    await DuplicateChecker.is_duplicate(
+        platform="partner_a",
+        conversion_id="conversion-named",
+        event_name="purchase",
+        db=db,
+    )
+
+    sql = str(db.statements[0]).upper()
+    assert "IS NULL" not in sql
+    assert "TRIM(" not in sql
