@@ -1,0 +1,371 @@
+"""可靠处理 hourly/daily 汇总通知：Redis 租约领取 + MySQL 批次账本 + Telegram 发送。"""
+from __future__ import annotations
+
+import json
+import logging
+from collections import defaultdict
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from sqlalchemy.future import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.postback.notifier import PostbackNotifier
+from app.core.redis_client import get_redis_client
+from app.core.telegram_utils import truncate_message
+from app.models.models import Client, Product
+from app.scheduler_module.notification_queue import (
+    ClaimedNotification,
+    acknowledge_notification,
+    claim_notification,
+    dead_letter_notification,
+    reclaim_expired_notifications,
+)
+from app.scheduler_module.notification_summary_batches import (
+    build_notification_summary_batch_key,
+    create_or_get_notification_summary_batch,
+    mark_notification_summary_sending,
+    mark_notification_summary_sent,
+    mark_notification_summary_unknown,
+    reconcile_expired_notification_summary_sends,
+)
+from app.services.telegram_notification_service import TelegramNotificationService
+
+logger = logging.getLogger(__name__)
+
+_MAX_CLAIMS_PER_QUEUE_PASS = 100
+_NOTIFICATION_LEASE_SECONDS = 300
+
+
+def _decimal_amount(value: Any) -> Decimal:
+    """用 Decimal 汇总金额，避免二进制浮点累加误差。"""
+    if value in (None, ""):
+        return Decimal("0")
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError("invalid_amount") from exc
+    if not amount.is_finite():
+        raise ValueError("invalid_amount")
+    return amount
+
+
+def _notification_time(value: Any) -> datetime | None:
+    if not value:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("invalid_created_at")
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("invalid_created_at") from exc
+
+
+def _build_summary_message(
+    *,
+    frequency: str,
+    product_name: str,
+    client_name: str,
+    user_full_name: str | None,
+    notifications: list[dict[str, Any]],
+) -> str:
+    """从已校验的原始队列项构建摘要；保留原有金额和时间展示格式。"""
+    payout = sum((_decimal_amount(item.get("payout")) for item in notifications), Decimal("0"))
+    original_payout = sum(
+        (_decimal_amount(item.get("original_payout")) for item in notifications),
+        Decimal("0"),
+    )
+    times = [
+        parsed for item in notifications
+        if (parsed := _notification_time(item.get("created_at"))) is not None
+    ]
+    first_time = min(times) if times else None
+    last_time = max(times) if times else None
+
+    period_label = "每小时" if frequency == "hourly" else "每天"
+    message = f"📊 Postback 转化汇总通知（{period_label}）\n\n"
+    message += f"产品: {product_name}\n"
+    if frequency == "hourly":
+        start = first_time.strftime("%Y-%m-%d %H:%M") if first_time else "未知"
+        end = last_time.strftime("%Y-%m-%d %H:%M") if last_time else "未知"
+        message += f"时间范围: {start} - {end}\n\n"
+    else:
+        message += f"日期: {first_time.strftime('%Y-%m-%d') if first_time else '未知'}\n\n"
+    message += "💰 汇总信息\n"
+    message += f"• 转化总数: {len(notifications)}\n"
+    if original_payout > 0:
+        message += f"• 原始总收益: ${original_payout:.2f}\n"
+    if payout > 0:
+        message += f"• 扣后总收益: ${payout:.2f}\n"
+    message += "\n---\n"
+    message += f"客户: {client_name}"
+    if user_full_name:
+        message += f" ({user_full_name})"
+    return truncate_message(message)
+
+
+async def _dead_letter_claims(
+    redis_client,
+    queue_key: str,
+    claims: list[ClaimedNotification],
+    *,
+    reason: str,
+) -> int:
+    moved = 0
+    for claim in claims:
+        if await dead_letter_notification(
+            redis_client, queue_key, claim, reason=reason
+        ):
+            moved += 1
+    return moved
+
+
+async def _process_product_group(
+    db: AsyncSession,
+    redis_client,
+    *,
+    queue_key: str,
+    frequency: str,
+    client_id: int,
+    product_id: int,
+    telegram_chat_id: str,
+    claims: list[ClaimedNotification],
+    notifications: list[dict[str, Any]],
+    result: dict[str, Any],
+) -> None:
+    client_result = await db.execute(select(Client).where(Client.id == client_id))
+    client = client_result.scalars().first()
+    product_result = await db.execute(select(Product).where(Product.id == product_id))
+    product = product_result.scalars().first()
+
+    if client is None or product is None:
+        result["errors"].append(
+            f"通知永久失效，已转死信: client_id={client_id}, product_id={product_id}"
+        )
+        await _dead_letter_claims(
+            redis_client, queue_key, claims, reason="client_or_product_not_found"
+        )
+        return
+
+    client_name, user_full_name = await PostbackNotifier._get_client_info(client, db)
+    product_name = PostbackNotifier._get_product_name(product)
+    message_text = _build_summary_message(
+        frequency=frequency,
+        product_name=product_name,
+        client_name=client_name,
+        user_full_name=user_full_name,
+        notifications=notifications,
+    )
+
+    batch_key = build_notification_summary_batch_key(queue_key, notifications)
+    batch = await create_or_get_notification_summary_batch(
+        db,
+        batch_key=batch_key,
+        queue_key=queue_key,
+        frequency=frequency,
+        client_id=client_id,
+        product_id=product_id,
+        telegram_chat_id=telegram_chat_id,
+        payloads=notifications,
+        message_text=message_text,
+    )
+
+    # 先持久化批次和完整 payload 快照，再 ACK Redis；数据库失败时租约到期后可恢复。
+    for claim in claims:
+        if not await acknowledge_notification(redis_client, queue_key, claim):
+            logger.warning(
+                "通知队列 ACK 未确认，将由批次幂等键抑制重复发送: batch_id=%s",
+                batch.id,
+            )
+
+    # 同一批次可能由另一个 Worker 处理，或已经发送/进入 unknown；只允许 pending 竞争发送租约。
+    if batch.status != "pending":
+        return
+
+    lease_token = await mark_notification_summary_sending(
+        db, batch_id=batch.id, lease_seconds=_NOTIFICATION_LEASE_SECONDS
+    )
+    if not lease_token:
+        return
+
+    try:
+        success = await TelegramNotificationService.send_client_notification(
+            message=message_text,
+            telegram_chat_id=telegram_chat_id,
+            conversion=None,
+            client_id=client_id,
+            product_id=product_id,
+            notification_type=f"summary_{frequency}",
+            db=db,
+        )
+        if success:
+            recorded = await mark_notification_summary_sent(
+                db, batch_id=batch.id, lease_token=lease_token
+            )
+            if recorded:
+                result["sent_notifications"] += 1
+            else:
+                # 租约已失效时不能覆盖其他 Worker/恢复器的状态。
+                result["errors"].append(
+                    f"Telegram 已返回成功但批次 ACK 未确认: batch_id={batch.id}"
+                )
+        else:
+            await mark_notification_summary_unknown(
+                db,
+                batch_id=batch.id,
+                lease_token=lease_token,
+                error_type="telegram_send_result_not_confirmed",
+            )
+            result["errors"].append(
+                f"Telegram 发送结果未确认，已转 unknown: batch_id={batch.id}"
+            )
+    except Exception as exc:
+        try:
+            await mark_notification_summary_unknown(
+                db,
+                batch_id=batch.id,
+                lease_token=lease_token,
+                error_type=type(exc).__name__,
+            )
+        except Exception:
+            logger.exception(
+                "持久化 Telegram unknown 状态失败: batch_id=%s", batch.id
+            )
+        result["errors"].append(
+            f"Telegram 发送状态不确定: batch_id={batch.id}, error_type={type(exc).__name__}"
+        )
+
+
+async def process_notification_summary_frequency(
+    db: AsyncSession,
+    *,
+    frequency: str,
+) -> dict[str, Any]:
+    """处理指定频率通知；每轮每队列最多领取 100 条，避免无限占用内存。"""
+    if frequency not in {"hourly", "daily"}:
+        raise ValueError("frequency 必须为 hourly 或 daily")
+
+    result: dict[str, Any] = {
+        "success": True,
+        "processed_clients": 0,
+        "sent_notifications": 0,
+        "errors": [],
+    }
+    redis_client = await get_redis_client()
+    if redis_client is None:
+        result["success"] = False
+        result["errors"].append("Redis 不可用，未消费队列")
+        return result
+
+    try:
+        await reconcile_expired_notification_summary_sends(db)
+    except Exception as exc:
+        result["success"] = False
+        result["errors"].append(
+            f"通知批次租约恢复失败: error_type={type(exc).__name__}"
+        )
+        return result
+
+    pattern = f"notification_queue:{frequency}:*"
+    queue_keys = []
+    async for raw_key in redis_client.scan_iter(match=pattern):
+        queue_keys.append(raw_key.decode() if isinstance(raw_key, bytes) else str(raw_key))
+
+    for queue_key in queue_keys:
+        try:
+            client_id_text = queue_key.rsplit(":", 1)[-1]
+            if not client_id_text.isdigit() or int(client_id_text) <= 0:
+                # unknown/格式异常队列也要领取并死信，不能静默留在队列中。
+                while True:
+                    claim = await claim_notification(
+                        redis_client, queue_key, lease_seconds=_NOTIFICATION_LEASE_SECONDS
+                    )
+                    if claim is None:
+                        break
+                    await dead_letter_notification(
+                        redis_client, queue_key, claim, reason="invalid_client_queue_key"
+                    )
+                result["errors"].append(f"无效客户队列已转死信: queue_key={queue_key}")
+                continue
+
+            client_id = int(client_id_text)
+            result["processed_clients"] += 1
+
+            while True:
+                claims: list[ClaimedNotification] = []
+                for _ in range(_MAX_CLAIMS_PER_QUEUE_PASS):
+                    claim = await claim_notification(
+                        redis_client, queue_key, lease_seconds=_NOTIFICATION_LEASE_SECONDS
+                    )
+                    if claim is None:
+                        break
+                    claims.append(claim)
+                if not claims:
+                    break
+
+                grouped: dict[tuple[int, str], list[tuple[ClaimedNotification, dict[str, Any]]]] = defaultdict(list)
+                for claim in claims:
+                    try:
+                        payload = json.loads(claim.payload)
+                    except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+                        await dead_letter_notification(
+                            redis_client, queue_key, claim, reason="malformed_json"
+                        )
+                        continue
+                    if not isinstance(payload, dict):
+                        await dead_letter_notification(
+                            redis_client, queue_key, claim, reason="payload_not_object"
+                        )
+                        continue
+
+                    product_id = payload.get("product_id")
+                    chat_id = payload.get("telegram_chat_id")
+                    if not isinstance(product_id, int) or product_id <= 0:
+                        await dead_letter_notification(
+                            redis_client, queue_key, claim, reason="invalid_product_id"
+                        )
+                        continue
+                    if not isinstance(chat_id, (str, int)) or not str(chat_id).strip():
+                        await dead_letter_notification(
+                            redis_client, queue_key, claim, reason="missing_telegram_chat_id"
+                        )
+                        continue
+                    # Chat ID 是目标身份的一部分；同一产品不同 Chat 不可合并。
+                    grouped[(product_id, str(chat_id))].append((claim, payload))
+
+                for (product_id, chat_id), items in grouped.items():
+                    group_claims = [item[0] for item in items]
+                    group_payloads = [item[1] for item in items]
+                    try:
+                        await _process_product_group(
+                            db,
+                            redis_client,
+                            queue_key=queue_key,
+                            frequency=frequency,
+                            client_id=client_id,
+                            product_id=product_id,
+                            telegram_chat_id=chat_id,
+                            claims=group_claims,
+                            notifications=group_payloads,
+                            result=result,
+                        )
+                    except Exception as exc:
+                        # 未完成数据库批次持久化时不 ACK；processing 租约到期后会恢复。
+                        logger.exception(
+                            "通知产品分组处理失败: frequency=%s, client_id=%s, product_id=%s",
+                            frequency,
+                            client_id,
+                            product_id,
+                        )
+                        result["errors"].append(
+                            f"通知分组处理失败: client_id={client_id}, product_id={product_id}, "
+                            f"error_type={type(exc).__name__}"
+                        )
+        except Exception as exc:
+            logger.exception("通知队列处理失败: frequency=%s, queue_key=%s", frequency, queue_key)
+            result["errors"].append(
+                f"通知队列处理失败: queue_key={queue_key}, error_type={type(exc).__name__}"
+            )
+
+    return result
