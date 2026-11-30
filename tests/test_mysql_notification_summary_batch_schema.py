@@ -8,9 +8,10 @@ import pytest
 from sqlalchemy import insert
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.models.postback import NotificationSummaryBatch
+from app.scheduler_module import notification_summary_batches as batch_service
 
 
 HOST = os.getenv("MYSQL_INTEGRATION_HOST")
@@ -116,6 +117,119 @@ async def test_mysql_notification_summary_batch_enforces_unique_key_and_state_ch
                 await connection.execute(
                     insert(NotificationSummaryBatch).values(**invalid_lease)
                 )
+    finally:
+        await _drop_table(engine)
+        await engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_mysql_summary_batch_is_idempotent_and_send_state_is_fenced(monkeypatch):
+    engine = _engine()
+    from datetime import datetime
+
+    now = datetime(2026, 11, 30, 12, 0, 0)
+    monkeypatch.setattr(batch_service, "get_app_now_naive", lambda: now)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    payloads = [{"conversion_id": 101, "product_id": 5, "payout": 2.5}]
+    try:
+        await _reset_table(engine)
+        async with factory() as db:
+            first = await batch_service.create_or_get_notification_summary_batch(
+                db,
+                batch_key="e" * 64,
+                queue_key="notification_queue:hourly:10",
+                frequency="hourly",
+                client_id=None,
+                product_id=None,
+                telegram_chat_id="ci-chat",
+                payloads=payloads,
+                message_text="summary",
+            )
+            first_id = first.id
+
+        async with factory() as db:
+            duplicate = await batch_service.create_or_get_notification_summary_batch(
+                db,
+                batch_key="e" * 64,
+                queue_key="notification_queue:hourly:10",
+                frequency="hourly",
+                client_id=None,
+                product_id=None,
+                telegram_chat_id="ci-chat",
+                payloads=payloads,
+                message_text="should-not-overwrite",
+            )
+            assert duplicate.id == first_id
+            assert duplicate.message_text == "summary"
+
+        async with factory() as db:
+            token = await batch_service.mark_notification_summary_sending(
+                db, batch_id=first_id, lease_seconds=30
+            )
+        assert token and len(token) == 32
+
+        async with factory() as db:
+            assert await batch_service.mark_notification_summary_sent(
+                db, batch_id=first_id, lease_token="f" * 32
+            ) is False
+            assert await batch_service.mark_notification_summary_unknown(
+                db, batch_id=first_id, lease_token=token, error_type="TimeoutError"
+            ) is True
+            assert await batch_service.mark_notification_summary_sending(
+                db, batch_id=first_id, lease_seconds=30
+            ) is None
+
+        async with factory() as db:
+            stored = await db.get(NotificationSummaryBatch, first_id)
+            assert stored.status == "unknown"
+            assert stored.last_error_type == "TimeoutError"
+            assert stored.lease_token is None
+    finally:
+        await _drop_table(engine)
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_mysql_expired_sending_batch_becomes_unknown_not_pending(monkeypatch):
+    engine = _engine()
+    from datetime import datetime, timedelta
+
+    now = datetime(2026, 11, 30, 12, 0, 0)
+    monkeypatch.setattr(batch_service, "get_app_now_naive", lambda: now)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        await _reset_table(engine)
+        async with factory() as db:
+            batch = await batch_service.create_or_get_notification_summary_batch(
+                db,
+                batch_key="9" * 64,
+                queue_key="notification_queue:daily:11",
+                frequency="daily",
+                client_id=None,
+                product_id=None,
+                telegram_chat_id="ci-chat",
+                payloads=[{"conversion_id": 202}],
+                message_text="daily",
+            )
+            batch_id = batch.id
+        async with factory() as db:
+            token = await batch_service.mark_notification_summary_sending(
+                db, batch_id=batch_id, lease_seconds=5
+            )
+        assert token
+
+        monkeypatch.setattr(
+            batch_service,
+            "get_app_now_naive",
+            lambda: now + timedelta(seconds=6),
+        )
+        async with factory() as db:
+            assert await batch_service.reconcile_expired_notification_summary_sends(db) == 1
+            stored = await db.get(NotificationSummaryBatch, batch_id)
+            assert stored.status == "unknown"
+            assert stored.last_error_type == "lease_expired_during_send"
+            assert stored.lease_token is None
     finally:
         await _drop_table(engine)
         await engine.dispose()
