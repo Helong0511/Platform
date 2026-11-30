@@ -114,7 +114,7 @@ async def test_product_group_persists_batch_before_ack_and_external_send(
     monkeypatch.setattr(consumer, "mark_notification_summary_unknown", mark_unknown)
     monkeypatch.setattr(TelegramNotificationService, "send_client_notification", send)
 
-    result = {"errors": [], "sent_notifications": 0}
+    result = {"success": True, "errors": [], "sent_notifications": 0}
     await consumer._process_product_group(
         db,
         redis,
