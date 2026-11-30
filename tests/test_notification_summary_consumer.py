@@ -63,9 +63,9 @@ def test_notification_time_normalizes_offsets_before_comparison():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("send_result", "expected_state"), [(True, "sent"), (False, "unknown")])
-async def test_product_group_persists_batch_and_acks_before_external_send(
-    monkeypatch, send_result, expected_state
+@pytest.mark.parametrize("send_result", [True, False])
+async def test_product_group_persists_batch_before_ack_and_external_send(
+    monkeypatch, send_result
 ):
     events = []
     client = object()
@@ -141,13 +141,13 @@ async def test_product_group_persists_batch_and_acks_before_external_send(
     assert events.index("ack") < events.index("telegram_send")
     assert events[-1] == ("mark_sent" if send_result else "mark_unknown")
     assert result["sent_notifications"] == (1 if send_result else 0)
-    assert batch.status == "pending"
-    assert expected_state in {"sent", "unknown"}
+    assert events.count("mark_sent") == (1 if send_result else 0)
+    assert events.count("mark_unknown") == (0 if send_result else 1)
 
 
 @pytest.mark.asyncio
 async def test_malformed_queue_payload_is_dead_lettered_without_database_access(monkeypatch):
-    claim = ClaimedNotification(
+    claim_item = ClaimedNotification(
         delivery_id="bad-json",
         payload="{not-json",
         envelope='{"id":"bad-json"}',
@@ -172,11 +172,11 @@ async def test_malformed_queue_payload_is_dead_lettered_without_database_access(
     async def reconcile(_db):
         return 0
 
-    async def claim(_redis, queue, **_kwargs):
+    async def claim_from_queue(_redis, queue, **_kwargs):
         nonlocal claim_calls
         claim_calls += 1
         claim_queues.append(queue)
-        return claim if claim_calls == 1 else None
+        return claim_item if claim_calls == 1 else None
 
     async def dead_letter(_redis, _queue, current_claim, *, reason, **_kwargs):
         dead_letters.append((current_claim.delivery_id, reason))
@@ -184,7 +184,7 @@ async def test_malformed_queue_payload_is_dead_lettered_without_database_access(
 
     monkeypatch.setattr(consumer, "get_redis_client", get_redis)
     monkeypatch.setattr(consumer, "reconcile_expired_notification_summary_sends", reconcile)
-    monkeypatch.setattr(consumer, "claim_notification", claim)
+    monkeypatch.setattr(consumer, "claim_notification", claim_from_queue)
     monkeypatch.setattr(consumer, "dead_letter_notification", dead_letter)
     monkeypatch.setattr(consumer, "reclaim_expired_notifications", AsyncMock(return_value=0))
 
