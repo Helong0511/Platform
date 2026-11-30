@@ -53,8 +53,8 @@ class PostbackConversion(Base):
     gid = Column(String(100), nullable=True, comment='渠道ID（Channel ID）')
 
     # 关联信息
-    product_id = Column(Integer, ForeignKey("products.id", ondelete="SET NULL"), nullable=True, comment='关联的产品ID')
-    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, comment='关联的客户ID')
+    product_id = Column(Integer, nullable=True, comment='关联的产品ID')
+    client_id = Column(Integer, nullable=True, comment='关联的客户ID')
     offer_id = Column(Integer, ForeignKey("offers.id", ondelete="SET NULL"), nullable=True, index=True, comment='Offer ID（转化时快照）')
     publisher_id = Column(Integer, ForeignKey("publishers.id", ondelete="SET NULL"), nullable=True, index=True, comment='渠道 ID（转化时快照）')
     advertiser_id = Column(Integer, ForeignKey("advertisers.id", ondelete="SET NULL"), nullable=True, index=True, comment='广告主 ID（转化时快照）')
