@@ -278,7 +278,11 @@ async def process_notification_summary_frequency(
     pattern = f"notification_queue:{frequency}:*"
     queue_keys = []
     async for raw_key in redis_client.scan_iter(match=pattern):
-        queue_keys.append(raw_key.decode() if isinstance(raw_key, bytes) else str(raw_key))
+        key = raw_key.decode() if isinstance(raw_key, bytes) else str(raw_key)
+        # 派生 processing/dead-letter/sequence key 也匹配原前缀，必须排除，避免把 ZSET 当主队列消费。
+        if key.endswith((":processing", ":dead_letter", ":claim_sequence")):
+            continue
+        queue_keys.append(key)
 
     for queue_key in queue_keys:
         try:
@@ -286,10 +290,15 @@ async def process_notification_summary_frequency(
             if not client_id_text.isdigit() or int(client_id_text) <= 0:
                 # unknown/格式异常队列也要领取并死信，不能静默留在队列中。
                 while True:
+                    reclaimed = await reclaim_expired_notifications(
+                        redis_client, queue_key, limit=_MAX_CLAIMS_PER_QUEUE_PASS
+                    )
                     claim = await claim_notification(
                         redis_client, queue_key, lease_seconds=_NOTIFICATION_LEASE_SECONDS
                     )
                     if claim is None:
+                        if reclaimed:
+                            continue
                         break
                     await dead_letter_notification(
                         redis_client, queue_key, claim, reason="invalid_client_queue_key"
