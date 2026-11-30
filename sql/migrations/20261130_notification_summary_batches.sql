@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS notification_summary_batches (
     telegram_message_id BIGINT NULL,
     last_error_type VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     sent_at DATETIME(6) NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_notification_summary_batch_key (batch_key),
