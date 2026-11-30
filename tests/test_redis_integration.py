@@ -653,7 +653,9 @@ async def test_real_redis_consumer_recovers_when_only_processing_key_remains(mon
         assert await redis.zcard(processing_key) == 0
         dead_entries = await redis.lrange(dead_key, 0, -1)
         assert len(dead_entries) == 1
-        assert json.loads(dead_entries[0])["id"] == "expired-only-processing"
+        dead_entry = json.loads(dead_entries[0])
+        # 租约回收后重新领取会生成新的 delivery id；应验证原始消息体未丢失。
+        assert dead_entry["payload"] == "{malformed"
     finally:
         await redis.delete(queue_key, processing_key, dead_key, sequence_key)
         await redis.aclose()
