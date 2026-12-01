@@ -37,20 +37,17 @@ if redis.call('GET', KEYS[1]) ~= ARGV[1] then
     return nil
 end
 redis.call('SET', KEYS[2], ARGV[2])
-if ARGV[3] == '1' then
-    redis.call('SET', KEYS[3], '1')
-end
-local cursor = redis.call('GET', KEYS[4]) or ''
+local cursor = redis.call('GET', KEYS[3]) or ''
 local minimum = '-'
 if cursor ~= '' then
     minimum = '(' .. cursor
 end
-local page = redis.call('ZRANGEBYLEX', KEYS[5], minimum, '+', 'LIMIT', 0, tonumber(ARGV[4]))
+local page = redis.call('ZRANGEBYLEX', KEYS[4], minimum, '+', 'LIMIT', 0, tonumber(ARGV[3]))
 local next_cursor = ''
-if #page == tonumber(ARGV[4]) then
+if #page == tonumber(ARGV[3]) then
     next_cursor = page[#page]
 end
-redis.call('SET', KEYS[4], next_cursor)
+redis.call('SET', KEYS[3], next_cursor)
 redis.call('DEL', KEYS[1])
 return page
 """
@@ -111,7 +108,6 @@ async def discover_registered_notification_queues(redis_client, frequency: str) 
     """每轮渐进回填一页旧 SCAN 结果，再从注册表稳定分页；SCAN COUNT 不是硬上限。"""
     registry = registry_key(frequency)
     cursor_key = f"notification_queue_registry:{frequency}:scan_cursor"
-    done_key = f"notification_queue_registry:{frequency}:backfill_done"
     page_cursor_key = f"notification_queue_registry:{frequency}:page_cursor"
     lock_key = f"notification_queue_registry:{frequency}:lock"
     token = uuid.uuid4().hex
@@ -123,44 +119,39 @@ async def discover_registered_notification_queues(redis_client, frequency: str) 
 
     committed = False
     try:
-        scan_done = await redis_client.get(done_key)
-        scan_cursor = await redis_client.get(cursor_key) if not scan_done else None
-        next_scan_cursor = int(scan_cursor or 0)
-        backfill_complete = bool(scan_done)
-        if not scan_done:
-            next_scan_cursor, raw_keys = await redis_client.scan(
-                cursor=int(scan_cursor or 0),
-                match=f"notification_queue:{frequency}:*",
-                count=_REGISTRY_PAGE_SIZE,
-            )
-            discovered: set[str] = set()
-            suffixes = (":processing", ":dead_letter", ":claim_sequence")
-            for raw_key in raw_keys:
-                key = raw_key.decode() if isinstance(raw_key, bytes) else str(raw_key)
-                for suffix in suffixes:
-                    if key.endswith(suffix):
-                        discovered.add(key[:-len(suffix)])
-                        break
-                else:
-                    discovered.add(key)
-            registered = await register_notification_queues(
-                redis_client, frequency, sorted(discovered)
-            )
-            if registered < 0:
-                raise RuntimeError("notification_queue_registry_capacity_exceeded")
-            backfill_complete = int(next_scan_cursor) == 0
+        # 持续渐进扫描而不是永久停止回填：滚动升级期间仍可能有旧 Worker
+        # 使用未注册的旧生产者路径，持续扫描可逐步发现仍然存活的兼容队列。
+        scan_cursor = await redis_client.get(cursor_key)
+        next_scan_cursor, raw_keys = await redis_client.scan(
+            cursor=int(scan_cursor or 0),
+            match=f"notification_queue:{frequency}:*",
+            count=_REGISTRY_PAGE_SIZE,
+        )
+        discovered: set[str] = set()
+        suffixes = (":processing", ":dead_letter", ":claim_sequence")
+        for raw_key in raw_keys:
+            key = raw_key.decode() if isinstance(raw_key, bytes) else str(raw_key)
+            for suffix in suffixes:
+                if key.endswith(suffix):
+                    discovered.add(key[:-len(suffix)])
+                    break
+            else:
+                discovered.add(key)
+        registered = await register_notification_queues(
+            redis_client, frequency, sorted(discovered)
+        )
+        if registered < 0:
+            raise RuntimeError("notification_queue_registry_capacity_exceeded")
 
         page = await redis_client.eval(
             _COMMIT_AND_PAGE_LUA,
-            5,
+            4,
             lock_key,
             cursor_key,
-            done_key,
             page_cursor_key,
             registry,
             token,
             str(int(next_scan_cursor)),
-            "1" if backfill_complete else "0",
             _REGISTRY_PAGE_SIZE,
         )
         if page is None:
