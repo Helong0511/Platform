@@ -120,7 +120,7 @@ def _outer_encode(data: bytes) -> str:
     if not data:
         return _OUTER_ALPHABET[0]
 
-    leading_zero_count = len(data) - len(data.lstrip(b"\\x00"))
+    leading_zero_count = len(data) - len(data.lstrip(b"\x00"))
     payload = data[leading_zero_count:]
     if not payload:
         return _OUTER_ALPHABET[0] * leading_zero_count
@@ -153,7 +153,7 @@ def _outer_decode(s: str) -> bytes:
     else:
         length = max(1, (num.bit_length() + 7) // 8)
         decoded = num.to_bytes(length, "big")
-    return (b"\\x00" * leading_zero_count) + decoded
+    return (b"\x00" * leading_zero_count) + decoded
 
 
 def _max_combined_bytes_for_outer_char_limit(max_chars: int) -> int:
