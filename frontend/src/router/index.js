@@ -99,6 +99,7 @@ const OfferManagement = createAsyncComponent(() => import(/* webpackChunkName: "
 const CapManagement = createAsyncComponent(() => import(/* webpackChunkName: "cap-management" */ '../views/admin/CapManagement.vue'), 'CapManagement');
 const DiscountManagement = createAsyncComponent(() => import(/* webpackChunkName: "discount-management" */ '../views/admin/DiscountManagement.vue'), 'DiscountManagement');
 const ConversionDeductionManagement = createAsyncComponent(() => import(/* webpackChunkName: "conversion-deduction-management" */ '../views/admin/ConversionDeductionManagement.vue'), 'ConversionDeductionManagement');
+const CPSBindingManagement = createAsyncComponent(() => import(/* webpackChunkName: "cps-binding-management" */ '../views/admin/CPSBindingManagement.vue'), 'CPSBindingManagement');
 const DeductionStats = createAsyncComponent(() => import(/* webpackChunkName: "deduction-stats" */ '../views/admin/DeductionStats.vue'), 'DeductionStats');
 const DeductionLogs = createAsyncComponent(() => import(/* webpackChunkName: "deduction-logs" */ '../views/admin/DeductionLogs.vue'), 'DeductionLogs');
 const AffiliateTest = createAsyncComponent(() => import(/* webpackChunkName: "affiliate-test" */ '../views/admin/AffiliateTest.vue'), 'AffiliateTest');
@@ -301,6 +302,12 @@ const routes = [
         path: 'admin/discounts',
         name: 'DiscountManagement',
         component: DiscountManagement,
+        meta: { requiresAdmin: true }
+      },
+      {
+        path: 'admin/cps-bindings',
+        name: 'CPSBindingManagement',
+        component: CPSBindingManagement,
         meta: { requiresAdmin: true }
       },
       {

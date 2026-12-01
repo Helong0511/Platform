@@ -44,6 +44,7 @@ from app.models.cpl import (
     AffiliateTest,
 )
 from app.models.cap_reservation import CapReservation
+from app.models.cps import CPSBindingConfig, CPSForwardDecision
 from app.models.deduction import ConversionDeductionConfig, ConversionDeductionLog
 from app.models.security import (
     SensitivePathProbeLog,
@@ -92,6 +93,8 @@ __all__ = [
     "AdvertiserTest",
     "AffiliateTest",
     "CapReservation",
+    "CPSBindingConfig",
+    "CPSForwardDecision",
     "ConversionDeductionConfig",
     "ConversionDeductionLog",
     "SensitivePathProbeLog",

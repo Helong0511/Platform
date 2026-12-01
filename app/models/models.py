@@ -10,6 +10,7 @@ from app.models.ad_data_health import AdDataDayBaseline, AdDataHealthAlert, AdDa
 from app.models.system import ScheduledTask, UserAuditLog, CountryInfo, CountryAlias
 from app.models.postback import PostbackConversion, PostbackEventReceipt, PostbackForwardLog, PostbackForwardQueue, ClientNotificationConfig, ProductNotificationConfig, AdminNotificationConfig, CloakConfig, PostbackNotification, NotificationSummaryBatch, ShortLink, ShortLinkClickSyncBatch, ShortLinkClickSyncLedgerMaintenanceState, PendingPostbackConversion, PendingPostbackQueueGuard, TelegramPostbackApprovalAudit
 from app.models.cpl import Advertiser, Publisher, Offer, OfferPublisherAssignment, Click, OfferCap, OfferDiscount, AdvertiserTest, AffiliateTest
+from app.models.cps import CPSBindingConfig, CPSForwardDecision
 from app.models.cap_reservation import CapReservation
 from app.models.deduction import ConversionDeductionConfig, ConversionDeductionLog, ConversionDeductionScopeLock
 from app.models.security import SensitivePathProbeLog, SensitiveBlockedIP, PostbackIpWhitelist
@@ -53,6 +54,8 @@ __all__ = [
     "OfferDiscount",
     "AdvertiserTest",
     "AffiliateTest",
+    "CPSBindingConfig",
+    "CPSForwardDecision",
     "CapReservation",
     "ConversionDeductionConfig",
     "ConversionDeductionLog",
