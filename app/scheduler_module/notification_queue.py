@@ -88,7 +88,7 @@ local dead = cjson.encode({
     reason = ARGV[2],
     failed_at_ms = now_ms
 })
-redis.call('LPUSH', KEYS[2], dead)
+redis.call('LPUSH', KEYS[3], dead)
 return 1
 """
 
