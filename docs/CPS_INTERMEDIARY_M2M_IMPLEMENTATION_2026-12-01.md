@@ -1,21 +1,34 @@
 # CPS 中转管理实施说明
 
-## 本次实现范围
+## 已实现
 - 上游沿用现有 \`Advertiser\`，下游沿用现有 \`Publisher\`。
-- 独立 CPS 配对配置表以 \`(advertiser_id, publisher_id)\` 为唯一键，允许完整多对多绑定。
-- 独立决策表按事件和 Publisher 分别保存，幂等键与唯一事件键均包含目标 Publisher。
-- 新增管理员配置 API 与独立菜单页面。
-- 不修改 \`postback_conversions.payout\` 或 \`original_payout\`，不复用 CPL 扣减规则。
+- 独立 CPS 配对配置以 \`(advertiser_id, publisher_id)\` 为唯一键，支持完整多对多关系。
+- 新增逐事件、逐 Publisher 决策记录；事件唯一键和 SHA-256 幂等键均包含目标 Publisher。
+- 首次转发入队按广告主的有效 CPS 绑定扇出；每个下游独立扣量、扣金额和队列状态。
+- 扣量决策采用稳定事件身份哈希，重试不重新抽样；金额按 Decimal / DECIMAL(24,6) 与 ROUND_HALF_UP 计算。
+- CPS 决策 ID 写入转发队列；重试及手动补发读取原决策快照，CPS 最终金额只替换该 Publisher 的下游 payout。
+- 无 CPS 配置时保持旧单 Publisher 转发路径；CPS 配置/决策持久化异常会中止当前事务，避免绕过规则。
+- 不修改 \`postback_conversions.payout\` / \`original_payout\`，不复用 CPL 扣减配置。
 
-## 重要上线限制
-当前阶段完成的是 CPS 配置管理与决策持久化结构。尚未将决策接入 Postback 首次入队、转发 URL/POST 参数、失败重试队列重建、统计和明细查询。生产环境不得执行迁移后启用 CPS 扣减，必须等待转发链路接入及集成测试通过。
+## 当前尚未完成
+- CPS 扣量统计、扣量明细、逐目标转发记录的管理端查询页面和 API。
+- 基于真实 MySQL 的 M:N 扇出、并发回调、目标隔离、队列租约/重试、HTTP 超时和故障注入集成测试。
+- 迁移前置检查、回滚演练和生产数据验证。
+
+因此当前仍不得称为完整上线。生产执行迁移前必须完成上述剩余项并通过 CI。
 
 ## 数据库迁移
-执行前备份数据库并确认 \`advertisers\`、\`publishers\` 均为 InnoDB。迁移文件为 \`sql/migrations/20261201_cps_many_to_many_bindings.sql\`。迁移仅创建新表，不修改既有财务记录。回滚前先导出 CPS 配置和决策审计数据，再按依赖顺序删除决策表和配置表。
+执行前备份数据库并确认 \`advertisers\`、\`publishers\`、\`postback_forward_queue\` 均为 InnoDB。迁移文件：
+
+\`sql/migrations/20261201_cps_many_to_many_bindings.sql\`
+
+迁移创建 CPS 配置表、决策表，并为旧转发队列增加可空 \`cps_decision_id\`。历史队列记录保持 NULL，继续旧转发行为。迁移不修改既有财务记录。
+
+回滚前先导出 CPS 配置和决策审计数据；确认不再有 CPS 队列任务后，先移除 \`postback_forward_queue.cps_decision_id\` 列，再按依赖顺序删除决策表和配置表。
 
 ## 业务约束
-- 无 CPS 配置时保持现有转发行为。
-- 配置读取或决策写入发生数据库错误时必须 fail-closed，不得绕过扣减。
+- 对某广告主从未建立任何 CPS 绑定时，沿用旧转发行为；一旦该广告主建立 CPS 绑定，只有启用的配对可转发。
+- 同一事件的不同 Publisher 独立决策、独立入队、独立重试；A→P1 扣量不影响 A→P2。
 - 决策一经落库即冻结规则快照；配置变更不得重算历史事件。
-- 同一事件的不同 Publisher 独立决策、独立入队、独立重试。
-- 金额使用 Decimal/DECIMAL；统计必须按币种分组，禁止跨币种合计。
+- CPS 金额基于现有 CPL 处理后的 \`PostbackConversion.payout\` 作为下游扣金额基数，CPS 只影响下游，不覆盖上游回调原始金额。
+- 金额使用 Decimal/DECIMAL(24,6)；后续统计必须按币种分组，禁止跨币种合计。

@@ -24,6 +24,13 @@ def _ratio(value, field_name: str) -> Decimal:
     return ratio
 
 
+def _boolean(payload: dict, field_name: str, default: bool) -> bool:
+    value = payload.get(field_name, default)
+    if type(value) is not bool:
+        raise HTTPException(status_code=422, detail=f"{field_name} 必须是布尔值")
+    return value
+
+
 def _serialize(row: CPSBindingConfig) -> dict:
     return {
         "id": row.id,
@@ -94,11 +101,11 @@ async def create_binding(payload: dict = Body(...), db: AsyncSession = Depends(g
     row = CPSBindingConfig(
         advertiser_id=advertiser_id,
         publisher_id=publisher_id,
-        is_active=bool(payload.get("is_active", True)),
-        enable_volume_deduction=bool(payload.get("enable_volume_deduction", False)),
+        is_active=_boolean(payload, "is_active", True),
+        enable_volume_deduction=_boolean(payload, "enable_volume_deduction", False),
         volume_deduction_ratio=_ratio(payload.get("volume_deduction_ratio", 0), "扣量比例"),
         volume_deduction_strategy="deterministic_hash",
-        enable_amount_deduction=bool(payload.get("enable_amount_deduction", False)),
+        enable_amount_deduction=_boolean(payload, "enable_amount_deduction", False),
         amount_deduction_ratio=_ratio(payload.get("amount_deduction_ratio", 0), "扣金额比例"),
     )
     db.add(row)
@@ -117,13 +124,13 @@ async def update_binding(binding_id: int, payload: dict = Body(...), db: AsyncSe
     if not row:
         raise HTTPException(status_code=404, detail="CPS 绑定不存在")
     if "is_active" in payload:
-        row.is_active = bool(payload["is_active"])
+        row.is_active = _boolean(payload, "is_active", row.is_active)
     if "enable_volume_deduction" in payload:
-        row.enable_volume_deduction = bool(payload["enable_volume_deduction"])
+        row.enable_volume_deduction = _boolean(payload, "enable_volume_deduction", row.enable_volume_deduction)
     if "volume_deduction_ratio" in payload:
         row.volume_deduction_ratio = _ratio(payload["volume_deduction_ratio"], "扣量比例")
     if "enable_amount_deduction" in payload:
-        row.enable_amount_deduction = bool(payload["enable_amount_deduction"])
+        row.enable_amount_deduction = _boolean(payload, "enable_amount_deduction", row.enable_amount_deduction)
     if "amount_deduction_ratio" in payload:
         row.amount_deduction_ratio = _ratio(payload["amount_deduction_ratio"], "扣金额比例")
     await db.commit()
