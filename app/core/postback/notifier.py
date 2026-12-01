@@ -167,7 +167,24 @@ local max_size = tonumber(ARGV[1])
 if current_length >= max_size then
     return 0
 end
+if not redis.call('ZSCORE', KEYS[2], KEYS[1]) then
+    if redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[4]) then
+        local stale = redis.call('ZRANGE', KEYS[2], 0, 499)
+        for _, candidate in ipairs(stale) do
+            if redis.call('LLEN', candidate) == 0
+                and redis.call('ZCARD', candidate .. ':processing') == 0 then
+                redis.call('ZREM', KEYS[2], candidate)
+                redis.call('DEL', candidate .. ':claim_sequence')
+            end
+        end
+    end
+    if redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[4]) then
+        return -1
+    end
+end
 local new_length = redis.call('LPUSH', KEYS[1], ARGV[3])
+-- 新消息将队列重新置为立即到期，优先于已处理后推迟的队列。
+redis.call('ZADD', KEYS[2], 0, KEYS[1])
 redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
 return new_length
 """
@@ -180,14 +197,16 @@ async def _enqueue_notification_with_limit(
     ttl_seconds: int,
     max_size: int = NOTIFICATION_QUEUE_MAX_SIZE,
 ) -> int:
-    """原子入队并设置 TTL；返回新长度，容量已满时返回 0。"""
+    """原子入队、登记队列并设置 TTL；返回长度，队列满返回 0，注册表满返回 -1。"""
     result = await redis_client.eval(
         _ENQUEUE_NOTIFICATION_WITH_LIMIT_LUA,
-        1,
+        2,
         queue_key,
+        f"notification_queue_registry:{queue_key.split(':')[1]}",
         max_size,
         ttl_seconds,
         payload,
+        100000,
     )
     return int(result)
 
@@ -418,9 +437,9 @@ class PostbackNotifier:
                             json.dumps(notification_item, ensure_ascii=False),
                             queue_ttl_seconds,
                         )
-                        if queue_length == 0:
+                        if queue_length <= 0:
                             logger.warning(
-                                "通知队列已满（%s/%s），降级为实时发送: conversion_id=%s queue_key=%s",
+                                "通知队列已满或注册表容量达到上限（%s/%s），降级为实时发送: conversion_id=%s queue_key=%s",
                                 NOTIFICATION_QUEUE_MAX_SIZE,
                                 NOTIFICATION_QUEUE_MAX_SIZE,
                                 conversion.id,

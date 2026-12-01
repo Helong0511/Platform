@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -21,6 +20,10 @@ from app.core.telegram.message_sender import (
 )
 from app.core.telegram_utils import truncate_message, validate_chat_id
 from app.models.models import Client, Product
+from app.scheduler_module.notification_queue_registry import (
+    discover_registered_notification_queues,
+    remove_empty_notification_queue,
+)
 from app.scheduler_module.notification_queue import (
     ClaimedNotification,
     acknowledge_notification,
@@ -43,86 +46,11 @@ logger = logging.getLogger(__name__)
 
 _MAX_CLAIMS_PER_QUEUE_PASS = 100
 _MAX_CLAIMS_PER_CONSUMER_PASS = 1000
-_MAX_QUEUE_SCAN_COUNT = 100
-_QUEUE_SCAN_LOCK_SECONDS = 15
-_QUEUE_SCAN_COMMIT_LUA = """
-if redis.call('GET', KEYS[1]) ~= ARGV[1] then
-    return 0
-end
-redis.call('SET', KEYS[2], ARGV[2])
-redis.call('DEL', KEYS[1])
-return 1
-"""
-_QUEUE_SCAN_RELEASE_LUA = """
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-    return redis.call('DEL', KEYS[1])
-end
-return 0
-"""
 
 
 async def _discover_notification_queue_keys(redis_client, frequency: str) -> list[str]:
-    """使用持久化 SCAN 游标分批发现队列；同一频率跨 Worker 串行推进游标。"""
-    cursor_key = f"notification_queue_scan:{frequency}:cursor"
-    lock_key = f"notification_queue_scan:{frequency}:lock"
-    lock_token = uuid.uuid4().hex
-    acquired = await redis_client.set(
-        lock_key, lock_token, nx=True, ex=_QUEUE_SCAN_LOCK_SECONDS
-    )
-    if not acquired:
-        # 另一个 Worker 正在推进相同游标；本轮不重复全量扫描。
-        return []
-
-    committed = False
-    try:
-        raw_cursor = await redis_client.get(cursor_key)
-        try:
-            cursor = int(raw_cursor or 0)
-            if cursor < 0:
-                cursor = 0
-        except (TypeError, ValueError):
-            logger.warning("通知队列扫描游标无效，重置为 0: frequency=%s", frequency)
-            cursor = 0
-
-        next_cursor, raw_keys = await redis_client.scan(
-            cursor=cursor,
-            match=f"notification_queue:{frequency}:*",
-            count=_MAX_QUEUE_SCAN_COUNT,
-        )
-        # Redis COUNT 是提示而非硬上限；只处理有限数量的基础队列。
-        # 被本页截断的 key 会在游标完成一轮并回绕后再次被发现。
-        derived_suffixes = (":processing", ":dead_letter", ":claim_sequence")
-        queue_keys: set[str] = set()
-        for raw_key in raw_keys:
-            key = raw_key.decode() if isinstance(raw_key, bytes) else str(raw_key)
-            for suffix in derived_suffixes:
-                if key.endswith(suffix):
-                    queue_keys.add(key[:-len(suffix)])
-                    break
-            else:
-                queue_keys.add(key)
-            if len(queue_keys) >= _MAX_QUEUE_SCAN_COUNT:
-                break
-
-        # 只有仍持有锁令牌的 Worker 才能提交游标；比较、写游标、释放锁在 Lua 中原子完成。
-        # 锁租约过期后，迟到的旧 Worker 无法覆盖新 Worker 已推进的游标。
-        committed = int(await redis_client.eval(
-            _QUEUE_SCAN_COMMIT_LUA,
-            2,
-            lock_key,
-            cursor_key,
-            lock_token,
-            str(int(next_cursor)),
-        )) == 1
-        if not committed:
-            logger.warning("通知队列扫描锁已失效，丢弃本页发现结果: frequency=%s", frequency)
-            return []
-        return sorted(queue_keys)
-    finally:
-        if not committed:
-            await redis_client.eval(
-                _QUEUE_SCAN_RELEASE_LUA, 1, lock_key, lock_token
-            )
+    """从有界注册表分页发现队列，并渐进回填升级前的历史队列。"""
+    return await discover_registered_notification_queues(redis_client, frequency)
 
 
 # 覆盖发送互斥锁最长等待、Telegram 网络/429 重试预算及数据库处理缓冲。
@@ -382,6 +310,8 @@ async def process_notification_summary_frequency(
         )
         return result
 
+    # 处理完本轮队列后，若主队列和 processing 均为空则原子注销注册项。
+    # 在循环内逐队列清理可覆盖空队列和 TTL 已自然过期的历史项。
     # 将全局预算公平分配给本页队列，避免 SCAN 在单页完成并回绕时总是只处理排序靠前的队列。
     queue_claim_budget = (
         min(
@@ -533,4 +463,12 @@ async def process_notification_summary_frequency(
                 f"通知队列处理失败: queue_key={queue_key}, error_type={type(exc).__name__}"
             )
 
+        try:
+            await remove_empty_notification_queue(redis_client, queue_key)
+        except Exception as exc:
+            logger.warning(
+                "通知队列注册项清理失败: queue_key=%s error_type=%s",
+                queue_key,
+                type(exc).__name__,
+            )
     return result
