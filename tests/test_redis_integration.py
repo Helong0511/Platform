@@ -793,32 +793,43 @@ async def test_real_redis_notification_enqueue_registry_ack_cleanup_and_race():
 
 
 @pytest.mark.asyncio
-async def test_real_redis_notification_registry_paginates_and_wraps_without_omissions():
-    """固定成员名的 ZSET 字典序分页可循环遍历，不依赖 SCAN 返回条数。"""
+async def test_real_redis_notification_registry_due_paging_is_fair_and_revisits_processing_queues():
+    """新入队队列可重置发现优先级；分页公平轮转，processing-only 按租约时间再发现。"""
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
     suffix = uuid.uuid4().hex
     registry = registry_key("daily")
     scan_cursor = "notification_queue_registry:daily:scan_cursor"
-    page_cursor = "notification_queue_registry:daily:page_cursor"
     lock_key = "notification_queue_registry:daily:lock"
     keys = [f"notification_queue:daily:registry-{suffix}-{i:04d}" for i in range(205)]
     try:
         assert await redis.ping() is True
-        await redis.delete(registry, scan_cursor, page_cursor, lock_key)
+        await redis.delete(registry, scan_cursor, lock_key)
         assert await register_notification_queues(redis, "daily", keys) == len(keys)
+        for queue_key in keys:
+            await redis.lpush(queue_key, "pending")
 
         first = await discover_registered_notification_queues(redis, "daily")
         second = await discover_registered_notification_queues(redis, "daily")
         third = await discover_registered_notification_queues(redis, "daily")
-        wrapped = await discover_registered_notification_queues(redis, "daily")
-
         assert len(first) == 100
         assert len(second) == 100
         assert len(third) == 5
         assert first + second + third == sorted(keys)
+
+        # 被处理过但仍有主队列消息的队列会被推迟 1ms，后续新队列可先获得处理机会。
+        await asyncio.sleep(0.01)
+        wrapped = await discover_registered_notification_queues(redis, "daily")
         assert wrapped == first
+
+        # 新消息入队会把已被推迟的成员重新设置为当前 Redis 时间，立即变为 due。
+        hot_queue = first[0]
+        await _enqueue_notification_with_limit(
+            redis, hot_queue, '{"id":"new-arrival"}', 172800, max_size=1000
+        )
+        due_again = await discover_registered_notification_queues(redis, "daily")
+        assert hot_queue in due_again
     finally:
-        await redis.delete(registry, scan_cursor, page_cursor, lock_key)
+        await redis.delete(registry, scan_cursor, lock_key, *keys)
         await redis.aclose()
 
 
