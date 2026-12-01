@@ -547,9 +547,17 @@ async def test_real_redis_notification_claim_is_atomic_and_ack_is_owner_scoped()
         assert len(claimed) == 1
         assert claimed[0].payload == '{"notification_id":"oldest"}'
         assert await redis.zcard(processing_key) == 1
+        sequence_key = f"{queue_key}:claim_sequence"
+        assert await redis.exists(sequence_key) == 1
         assert await acknowledge_notification(redis, queue_key, claimed[0]) is True
         assert await acknowledge_notification(redis, queue_key, claimed[0]) is False
         assert await redis.zcard(processing_key) == 0
+        # 队列彻底空闲后序号 key 被原子清理；再次入队可从新生命周期开始。
+        assert await redis.exists(sequence_key) == 0
+        await redis.lpush(queue_key, '{"notification_id":"next-lifecycle"}')
+        next_claim = await claim_notification(redis, queue_key, delivery_id="next-lifecycle", now_ms=2000)
+        assert next_claim is not None
+        assert json.loads(next_claim.envelope)["sequence"] == 1
     finally:
         await redis.delete(queue_key, processing_key, f"{queue_key}:dead_letter", f"{queue_key}:claim_sequence")
         await redis.aclose()
@@ -613,6 +621,7 @@ async def test_real_redis_notification_dead_letter_is_atomic_and_bounded():
             redis, queue_key, claim, reason="duplicate", now_ms=3000, max_entries=1
         ) is False
         assert await redis.zcard(processing_key) == 0
+        assert await redis.exists(f"{queue_key}:claim_sequence") == 0
         entries = await redis.lrange(dead_key, 0, -1)
         assert len(entries) == 1
         dead = json.loads(entries[0])
