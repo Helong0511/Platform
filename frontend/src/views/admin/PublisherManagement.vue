@@ -614,19 +614,26 @@ const loadClients = async () => {
     
     while (hasMore) {
       const response = await getClientList({ page, page_size: 100 })
-      // response已经是标准分页格式，直接使用data字段
-      const clients = response.data || []
+      // response 为标准分页格式，优先使用 total 判断结束，避免总数恰好整除 100 时多发一次请求。
+      const clients = Array.isArray(response?.data) ? response.data : []
       clientList.value.push(...clients)
-      
-      // 如果返回的数据少于 page_size，说明已经是最后一页
-      if (clients.length < 100) {
+
+      // 空页表示没有后续数据；有 total 时按累计数量精确判断，否则兼容旧响应格式。
+      if (clients.length === 0) {
         hasMore = false
+      } else if (Number.isFinite(Number(response?.total)) && Number(response.total) >= 0) {
+        hasMore = clientList.value.length < Number(response.total)
       } else {
-        page++
+        hasMore = clients.length === 100
       }
+
+      if (hasMore) page++
     }
   } catch (error) {
+    // 不保留不完整的客户选项，避免用户在缺失列表上错误关联渠道。
+    clientList.value = []
     logger.error('获取客户列表失败:', error)
+    ElMessage.error('客户列表加载失败，请刷新页面重试')
   }
 }
 
