@@ -531,7 +531,7 @@ async def test_real_redis_notification_queue_capacity_is_atomic(frequency, ttl_s
         assert rejected == 0
         assert await redis.lrange(queue_key, 0, -1) == before
     finally:
-        await redis.delete(queue_key)
+        await redis.delete(queue_key, f"notification_queue_registry:{frequency}")
         await redis.aclose()
 
 
@@ -540,7 +540,7 @@ async def test_real_redis_notification_queue_capacity_is_atomic(frequency, ttl_s
 async def test_real_redis_notification_claim_is_atomic_and_ack_is_owner_scoped():
     """并发消费者只能领取一次；ACK 只移除自己的 processing 信封。"""
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
-    queue_key = f"ci:notification-queue:hourly:{uuid.uuid4().hex}"
+    queue_key = f"notification_queue:hourly:ci-{uuid.uuid4().hex}"
     processing_key = f"{queue_key}:processing"
     try:
         assert await redis.ping() is True
@@ -566,6 +566,7 @@ async def test_real_redis_notification_claim_is_atomic_and_ack_is_owner_scoped()
         assert json.loads(next_claim.envelope)["sequence"] == 1
     finally:
         await redis.delete(queue_key, processing_key, f"{queue_key}:dead_letter", f"{queue_key}:claim_sequence")
+        await redis.zrem(registry_key("hourly"), queue_key)
         await redis.aclose()
 
 
@@ -573,7 +574,7 @@ async def test_real_redis_notification_claim_is_atomic_and_ack_is_owner_scoped()
 async def test_real_redis_notification_expired_lease_reclaims_in_original_fifo_order():
     """过期 processing 租约回收后，主队列仍按旧生产者 FIFO 方向消费。"""
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
-    queue_key = f"ci:notification-queue:daily:{uuid.uuid4().hex}"
+    queue_key = f"notification_queue:daily:ci-{uuid.uuid4().hex}"
     processing_key = f"{queue_key}:processing"
     try:
         assert await redis.ping() is True
@@ -594,6 +595,7 @@ async def test_real_redis_notification_expired_lease_reclaims_in_original_fifo_o
         assert await redis.rpop(queue_key) == "newest"
     finally:
         await redis.delete(queue_key, processing_key, f"{queue_key}:dead_letter")
+        await redis.zrem(registry_key("daily" if ":daily:" in queue_key else "hourly"), queue_key)
         await redis.aclose()
 
 
@@ -601,7 +603,7 @@ async def test_real_redis_notification_expired_lease_reclaims_in_original_fifo_o
 async def test_real_redis_notification_dead_letter_is_atomic_and_bounded():
     """永久失败消息原子移入有界死信队列，不能重复移入。"""
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
-    queue_key = f"ci:notification-queue:hourly:{uuid.uuid4().hex}"
+    queue_key = f"notification_queue:hourly:ci-{uuid.uuid4().hex}"
     processing_key = f"{queue_key}:processing"
     dead_key = f"{queue_key}:dead_letter"
     try:
@@ -684,6 +686,7 @@ async def test_real_redis_consumer_recovers_when_only_processing_key_remains(mon
         assert dead_entry["payload"] == "{malformed"
     finally:
         await redis.delete(queue_key, processing_key, dead_key, sequence_key)
+        await redis.zrem(registry_key("hourly"), queue_key)
         await redis.aclose()
 
 
@@ -693,7 +696,7 @@ async def test_real_redis_notification_leases_use_redis_server_clock():
     from app.scheduler_module import notification_queue
 
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
-    queue_key = f"ci:notification-queue:clock:{uuid.uuid4().hex}"
+    queue_key = f"notification_queue:hourly:clock-{uuid.uuid4().hex}"
     processing_key = f"{queue_key}:processing"
     dead_key = f"{queue_key}:dead_letter"
     sequence_key = f"{queue_key}:claim_sequence"
