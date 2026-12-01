@@ -22,12 +22,12 @@ def _event_publisher_identity(conversion, advertiser_id: int, publisher_id: int)
     )
 
 
-def _idempotency_key(identity: tuple[str, str, str, int]) -> str:
+def _idempotency_key(identity: tuple[str, str, str, int, int]) -> str:
     payload = "\x1f".join(str(value) for value in identity).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
-def _volume_deducted(identity: tuple[str, str, str, int], ratio: Decimal) -> bool:
+def _volume_deducted(identity: tuple[str, str, str, int, int], ratio: Decimal) -> bool:
     if ratio <= 0:
         return False
     if ratio >= 1:
