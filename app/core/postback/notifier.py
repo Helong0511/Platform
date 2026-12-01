@@ -72,30 +72,26 @@ async def _send_fallback_notification_with_fresh_session(
         return False
 
 
-# 限制 Redis 故障/队列满时的降级通知并发，避免无界 create_task 耗尽进程内存。
+# 限制异步通知后台任务并发；实时通知和 Redis 降级通知共享容量。
 _FALLBACK_NOTIFICATION_MAX_CONCURRENCY = 100
 _fallback_notification_slots = asyncio.Semaphore(_FALLBACK_NOTIFICATION_MAX_CONCURRENCY)
 
-# 保留降级通知任务的强引用，避免请求结束后任务失去生命周期跟踪。
+# 保留兼容变量名；集合同时跟踪实时通知与降级通知任务。
 _fallback_notification_tasks: set[asyncio.Task] = set()
 
 
-async def _schedule_fallback_notification(
+async def _schedule_bounded_notification_task(
+    task_factory,
     *,
     conversion_id: int,
-    message: str,
-    telegram_chat_id: str,
+    notification_kind: str,
 ) -> asyncio.Task:
-    """在有界并发槽位内登记降级任务；满载时让调用方等待，实施背压。"""
+    """在共享并发上限内创建通知任务；满载时对调用方施加背压。"""
     await _fallback_notification_slots.acquire()
     try:
         task = asyncio.create_task(
-            _send_fallback_notification_with_fresh_session(
-                conversion_id=conversion_id,
-                message=message,
-                telegram_chat_id=telegram_chat_id,
-            ),
-            name=f"fallback-notification-{conversion_id}",
+            task_factory(),
+            name=f"{notification_kind}-notification-{conversion_id}",
         )
     except BaseException:
         _fallback_notification_slots.release()
@@ -103,7 +99,8 @@ async def _schedule_fallback_notification(
 
     _fallback_notification_tasks.add(task)
     logger.info(
-        "已登记降级通知后台任务：conversion_id=%s pending=%s capacity=%s",
+        "已登记通知后台任务：kind=%s conversion_id=%s pending=%s capacity=%s",
+        notification_kind,
         conversion_id,
         len(_fallback_notification_tasks),
         _FALLBACK_NOTIFICATION_MAX_CONCURRENCY,
@@ -114,28 +111,51 @@ async def _schedule_fallback_notification(
             _fallback_notification_tasks.discard(completed)
             if completed.cancelled():
                 logger.warning(
-                    "降级通知后台任务被取消：conversion_id=%s", conversion_id
+                    "通知后台任务被取消：kind=%s conversion_id=%s",
+                    notification_kind,
+                    conversion_id,
                 )
                 return
             try:
                 sent = completed.result()
             except Exception as exc:
                 logger.error(
-                    "降级通知后台任务异常：conversion_id=%s error_type=%s",
+                    "通知后台任务异常：kind=%s conversion_id=%s error_type=%s",
+                    notification_kind,
                     conversion_id,
                     type(exc).__name__,
                     exc_info=True,
                 )
                 return
-            if not sent:
-                logger.error("降级通知后台任务未发送成功：conversion_id=%s", conversion_id)
-            else:
-                logger.debug("降级通知后台任务完成：conversion_id=%s", conversion_id)
+            if sent is False:
+                logger.error(
+                    "通知后台任务未发送成功：kind=%s conversion_id=%s",
+                    notification_kind,
+                    conversion_id,
+                )
         finally:
             _fallback_notification_slots.release()
 
     task.add_done_callback(_on_done)
     return task
+
+
+async def _schedule_fallback_notification(
+    *,
+    conversion_id: int,
+    message: str,
+    telegram_chat_id: str,
+) -> asyncio.Task:
+    """有界调度 Redis 不可用/队列满时的实时降级通知。"""
+    return await _schedule_bounded_notification_task(
+        lambda: _send_fallback_notification_with_fresh_session(
+            conversion_id=conversion_id,
+            message=message,
+            telegram_chat_id=telegram_chat_id,
+        ),
+        conversion_id=conversion_id,
+        notification_kind="fallback",
+    )
 
 
 NOTIFICATION_QUEUE_MAX_SIZE = 10000
@@ -346,7 +366,11 @@ class PostbackNotifier:
                                 db=notify_db,
                             )
 
-                    asyncio.create_task(_notify_with_fresh_session())
+                    await _schedule_bounded_notification_task(
+                        _notify_with_fresh_session,
+                        conversion_id=conversion_id,
+                        notification_kind="realtime",
+                    )
             else:
                 # 汇总通知（hourly/daily）：将通知放入队列，由定时任务汇总发送
                 # 使用 Redis 队列存储待汇总的通知
