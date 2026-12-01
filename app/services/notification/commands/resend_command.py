@@ -53,11 +53,17 @@ class ResendNotificationCommand:
                     logs.append(log)
             return logs, True
 
-        log = await PostbackForwarder.forward_to_publisher(
-            conversion=conversion,
-            db=self.db,
-            target_publisher_id=publisher_id,
-        )
+        if publisher_id is None:
+            log = await PostbackForwarder.forward_to_publisher(
+                conversion=conversion,
+                db=self.db,
+            )
+        else:
+            log = await PostbackForwarder.forward_to_publisher(
+                conversion=conversion,
+                db=self.db,
+                target_publisher_id=publisher_id,
+            )
         return ([log] if log is not None else []), False
 
     async def resend_conversion(
