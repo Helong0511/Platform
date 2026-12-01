@@ -278,6 +278,16 @@ MIGRATION_MANIFEST: tuple[Migration, ...] = (
         depends_on=("20261129_postback_payout_decimal_precision",),
     ),
 
+    Migration(
+        revision="20261201_cps_many_to_many_bindings",
+        path="sql/migrations/20261201_cps_many_to_many_bindings.sql",
+        sha256="3e98ee193f8c2010cb38b33422670fac406bc8ec59614390456102d731e79d8e",
+        depends_on=(
+            "20261116_postback_forward_queue_lease_fencing",
+            "20261129_postback_payout_decimal_precision",
+        ),
+    ),
+
 )
 
 _REVISION_PATTERN = re.compile(r"^20[0-9]{6}_[a-z0-9_]+$")
