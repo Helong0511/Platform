@@ -1,4 +1,4 @@
-"""汇总通知队列注册表：原子登记、稳定分页与旧队列渐进回填。"""
+"""汇总通知队列注册表：原子登记、到期调度与旧队列渐进回填。"""
 from __future__ import annotations
 
 import logging
@@ -46,7 +46,7 @@ end
 return #new_queues
 """
 
-_COMMIT_AND_PAGE_LUA = """
+_COMMIT_AND_FETCH_DUE_LUA = """
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then
     return nil
 end
@@ -139,7 +139,7 @@ async def remove_empty_notification_queue(redis_client, queue_key: str) -> bool:
 
 
 async def discover_registered_notification_queues(redis_client, frequency: str) -> list[str]:
-    """每轮渐进回填旧队列，再从注册表稳定分页；SCAN COUNT 不是响应硬上限。"""
+    """每轮渐进回填旧队列，再按 Redis 服务端时间获取 due 队列；SCAN COUNT 不是响应硬上限。"""
     registry = registry_key(frequency)
     cursor_key = f"notification_queue_registry:{frequency}:scan_cursor"
     lock_key = f"notification_queue_registry:{frequency}:lock"
@@ -192,7 +192,7 @@ async def discover_registered_notification_queues(redis_client, frequency: str) 
                 break
 
         page = await redis_client.eval(
-            _COMMIT_AND_PAGE_LUA,
+            _COMMIT_AND_FETCH_DUE_LUA,
             3,
             lock_key,
             cursor_key,
