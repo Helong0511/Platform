@@ -174,6 +174,7 @@ if not redis.call('ZSCORE', KEYS[2], KEYS[1]) then
             if redis.call('LLEN', candidate) == 0
                 and redis.call('ZCARD', candidate .. ':processing') == 0 then
                 redis.call('ZREM', KEYS[2], candidate)
+                redis.call('DEL', candidate .. ':claim_sequence')
             end
         end
     end
