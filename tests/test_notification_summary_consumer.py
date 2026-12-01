@@ -402,8 +402,8 @@ async def test_queue_discovery_registers_entire_scan_page_then_returns_due_page(
             keys.extend(f"notification_queue:hourly:{i}:processing" for i in range(250))
             return 37, keys
         async def eval(self, script, numkeys, *args):
-            if "for i = 3, #ARGV" in script:
-                _registry, _maximum, _prune_batch, *queue_keys = args
+            if "for i = 4, #ARGV" in script:
+                _registry, _maximum, _prune_batch, _initial_score, *queue_keys = args
                 for queue_key in queue_keys:
                     self.registry.add(queue_key)
                     self.scores.setdefault(queue_key, 0)
@@ -460,7 +460,7 @@ async def test_queue_discovery_does_not_commit_due_page_after_lock_lease_is_lost
         async def scan(self, **_kwargs):
             return 456, ["notification_queue:hourly:42"]
         async def eval(self, script, numkeys, *args):
-            if "for i = 3, #ARGV" in script:
+            if "for i = 4, #ARGV" in script:
                 return len(args[3:])
             if "ZRANGEBYSCORE" in script:
                 return None
