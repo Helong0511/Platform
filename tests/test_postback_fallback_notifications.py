@@ -39,6 +39,7 @@ async def test_fallback_notification_scheduler_applies_backpressure(monkeypatch)
     await first
     second = await asyncio.wait_for(second_schedule, timeout=1)
     await second
+    await asyncio.sleep(0)  # 让 done callback 释放槽位并清理任务引用。
 
     assert len(notifier._fallback_notification_tasks) == 0
     assert slots._value == 1
