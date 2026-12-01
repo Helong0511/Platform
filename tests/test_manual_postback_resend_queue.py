@@ -60,7 +60,7 @@ async def test_manual_resend_enqueues_exact_target_without_copying_pii(monkeypat
         request_method="POST",
     )
     conversion = SimpleNamespace(id=22)
-    db = _FakeDB([log, conversion, None])
+    db = _FakeDB([log, conversion, None, None])
     locked = []
 
     async def lock_conversion(session, conversion_id):
@@ -83,6 +83,7 @@ async def test_manual_resend_enqueues_exact_target_without_copying_pii(monkeypat
     assert task.conversion_id == 22
     assert task.publisher_id == 33
     assert task.product_id is None
+    assert task.cps_decision_id is None
     assert task.request_method == "POST"
     assert task.downstream_url == FORWARD_QUEUE_REBUILD_MARKER
     assert "private-click" not in task.downstream_url
@@ -174,7 +175,7 @@ async def test_manual_resend_rejects_existing_target_queue_task(monkeypatch):
     )
     conversion = SimpleNamespace(id=22)
     existing_task = SimpleNamespace(id=55)
-    db = _FakeDB([log, conversion, existing_task])
+    db = _FakeDB([log, conversion, None, existing_task])
 
     async def lock_conversion(session, conversion_id):
         return True
@@ -193,4 +194,60 @@ async def test_manual_resend_rejects_existing_target_queue_task(monkeypatch):
 
     assert exc.value.status_code == 200
     assert exc.value.detail['code'] == 409
+    assert not db.added
+
+
+@pytest.mark.asyncio
+async def test_manual_resend_reuses_existing_cps_decision_id(monkeypatch):
+    log = SimpleNamespace(
+        id=12, conversion_id=23, publisher_id=34, product_id=None,
+        pii_scrubbed_at=None, success=False, request_method="GET",
+    )
+    conversion = SimpleNamespace(
+        id=23, platform="network-a", conversion_id="conv-23", event_name="purchase"
+    )
+    decision = SimpleNamespace(id=987, decision="forward")
+    db = _FakeDB([log, conversion, decision, None])
+
+    async def lock_conversion(session, conversion_id):
+        return True
+
+    monkeypatch.setattr(
+        "app.services.cpl.postback_forward_log_service._lock_conversion_for_queue_enqueue",
+        lock_conversion,
+    )
+    response = await PostbackForwardLogService().resend_forward(
+        forward_log_id=12,
+        db=db,
+        current_user=SimpleNamespace(id=7),
+    )
+    assert response.data["queued"] is True
+    assert db.added[0].cps_decision_id == 987
+
+
+@pytest.mark.asyncio
+async def test_manual_resend_cannot_bypass_cps_volume_deduction(monkeypatch):
+    log = SimpleNamespace(
+        id=13, conversion_id=24, publisher_id=35, product_id=None,
+        pii_scrubbed_at=None, success=False, request_method="GET",
+    )
+    conversion = SimpleNamespace(
+        id=24, platform="network-a", conversion_id="conv-24", event_name="purchase"
+    )
+    decision = SimpleNamespace(id=988, decision="volume_deducted")
+    db = _FakeDB([log, conversion, decision])
+
+    async def lock_conversion(session, conversion_id):
+        return True
+
+    monkeypatch.setattr(
+        "app.services.cpl.postback_forward_log_service._lock_conversion_for_queue_enqueue",
+        lock_conversion,
+    )
+    with pytest.raises(HTTPException):
+        await PostbackForwardLogService().resend_forward(
+            forward_log_id=13,
+            db=db,
+            current_user=SimpleNamespace(id=7),
+        )
     assert not db.added
