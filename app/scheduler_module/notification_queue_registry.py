@@ -105,7 +105,7 @@ async def remove_empty_notification_queue(redis_client, queue_key: str) -> bool:
 
 
 async def discover_registered_notification_queues(redis_client, frequency: str) -> list[str]:
-    """每轮渐进回填一页旧 SCAN 结果，再从注册表稳定分页；SCAN COUNT 不是硬上限。"""
+    """每轮渐进回填旧队列，再从注册表稳定分页；SCAN COUNT 不是响应硬上限。"""
     registry = registry_key(frequency)
     cursor_key = f"notification_queue_registry:{frequency}:scan_cursor"
     page_cursor_key = f"notification_queue_registry:{frequency}:page_cursor"
@@ -128,13 +128,14 @@ async def discover_registered_notification_queues(redis_client, frequency: str) 
             count=_REGISTRY_PAGE_SIZE,
         )
         discovered: set[str] = set()
-        suffixes = (":processing", ":dead_letter", ":claim_sequence")
         for raw_key in raw_keys:
             key = raw_key.decode() if isinstance(raw_key, bytes) else str(raw_key)
-            for suffix in suffixes:
-                if key.endswith(suffix):
-                    discovered.add(key[:-len(suffix)])
-                    break
+            # dead_letter 是审计保留区，不需要调度消费；claim_sequence 单独存在
+            # 也不代表仍有待处理工作。只有主队列或 processing 才注册。
+            if key.endswith(":dead_letter") or key.endswith(":claim_sequence"):
+                continue
+            if key.endswith(":processing"):
+                discovered.add(key[:-len(":processing")])
             else:
                 discovered.add(key)
         registered = await register_notification_queues(
