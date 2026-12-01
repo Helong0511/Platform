@@ -94,7 +94,7 @@ class UrlBuilder:
         if conversion_data.get('conversion_id'):
             params['conversion_id'] = str(conversion_data['conversion_id'])
         
-        if conversion_data.get('payout'):
+        if conversion_data.get('payout') is not None:
             params['payout'] = str(conversion_data['payout'])
         
         if conversion_data.get('currency'):

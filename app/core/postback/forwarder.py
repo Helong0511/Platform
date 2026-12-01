@@ -306,7 +306,7 @@ class PostbackForwarder:
             json_data = {}
             
             # 从 conversion_data 中提取数据
-            if conversion_data.get('payout'):
+            if conversion_data.get('payout') is not None:
                 json_data['payout'] = conversion_data['payout']
             json_data['currency'] = conversion_data['currency']
             if conversion_data.get('conversion_id'):

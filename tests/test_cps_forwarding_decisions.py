@@ -38,3 +38,15 @@ def test_cps_disabled_amount_rule_preserves_amount():
     deducted, final = _amount_snapshot(Decimal("12.345678"), False, Decimal("0.8"))
     assert deducted == Decimal("0.000000")
     assert final == Decimal("12.345678")
+from decimal import Decimal
+
+from app.core.postback.forwarding.url_builder import UrlBuilder
+
+
+def test_zero_cps_payout_is_forwarded_as_explicit_zero():
+    _url, params = UrlBuilder.build_postback_url(
+        "https://downstream.example/postback",
+        {"conversion_id": "conv-zero", "payout": Decimal("0.000000"), "currency": "USD"},
+        None,
+    )
+    assert params["payout"] == "0.000000"
