@@ -64,6 +64,9 @@
       <el-menu-item index="/app/admin/cps-bindings">
         <span>上下游绑定与扣量配置</span>
       </el-menu-item>
+      <el-menu-item index="/app/admin/cps-monitoring">
+        <span>扣量统计与转发明细</span>
+      </el-menu-item>
     </el-sub-menu>
 
     <el-sub-menu v-if="isAdmin" index="/app/admin/cpl">
@@ -232,7 +235,7 @@ const SUBMENU_GROUP_INDEXES = new Set([
   'submenu-monitoring'
 ]);
 
-const CPS_MENU_PATHS = ['/app/admin/cps-bindings'];
+const CPS_MENU_PATHS = ['/app/admin/cps-bindings', '/app/admin/cps-monitoring'];
 
 const CPL_MENU_PATHS = [
   '/app/admin/advertisers',
@@ -375,7 +378,7 @@ const prefetchMenu = (path) => {
 };
 
 const SUBMENU_PREFETCH_PATHS = {
-  '/app/admin/cps': () => ['/app/admin/cps-bindings'],
+  '/app/admin/cps': () => ['/app/admin/cps-bindings', '/app/admin/cps-monitoring'],
   '/app/ad-data': () => [
     ...dailyReportMenuItems.map((item) => item.path),
     '/app/ad-data/tb-search-data',

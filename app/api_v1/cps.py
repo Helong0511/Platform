@@ -9,7 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import require_admin
-from app.models.models import Advertiser, Publisher, CPSBindingConfig
+from app.core.utils import parse_date_to_app_timezone
+from app.models.models import (
+    Advertiser, Publisher, CPSBindingConfig, CPSForwardDecision,
+    PostbackForwardLog, PostbackConversion,
+)
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
@@ -146,6 +150,195 @@ async def delete_binding(binding_id: int, db: AsyncSession = Depends(get_db)):
     await db.delete(row)
     await db.commit()
     return {"success": True, "data": {"id": binding_id}}
+
+
+
+
+def _apply_date_filters(query, column, start_date: Optional[str], end_date: Optional[str]):
+    if start_date:
+        try:
+            start = parse_date_to_app_timezone(start_date, is_end_date=False)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="开始日期必须为 YYYY-MM-DD")
+        query = query.where(column >= start)
+    if end_date:
+        try:
+            end = parse_date_to_app_timezone(end_date, is_end_date=True)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="结束日期必须为 YYYY-MM-DD")
+        query = query.where(column <= end)
+    return query
+
+
+@router.get("/decisions")
+async def list_decisions(
+    advertiser_id: Optional[int] = Query(None, ge=1),
+    publisher_id: Optional[int] = Query(None, ge=1),
+    decision: Optional[str] = Query(None, pattern="^(forward|volume_deducted)$"),
+    forward_status: Optional[str] = Query(None, pattern="^(pending|sent|failed|unknown|skipped)$"),
+    currency: Optional[str] = Query(None, min_length=3, max_length=10),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+):
+    query = select(
+        CPSForwardDecision, Advertiser.advertiser_name, Publisher.publisher_name
+    ).outerjoin(Advertiser, Advertiser.id == CPSForwardDecision.advertiser_id).outerjoin(
+        Publisher, Publisher.id == CPSForwardDecision.publisher_id
+    )
+    if advertiser_id is not None:
+        query = query.where(CPSForwardDecision.advertiser_id == advertiser_id)
+    if publisher_id is not None:
+        query = query.where(CPSForwardDecision.publisher_id == publisher_id)
+    if decision:
+        query = query.where(CPSForwardDecision.decision == decision)
+    if forward_status:
+        query = query.where(CPSForwardDecision.forward_status == forward_status)
+    if currency:
+        query = query.where(CPSForwardDecision.currency == currency.strip().upper())
+    query = _apply_date_filters(query, CPSForwardDecision.created_at, start_date, end_date)
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = (await db.execute(
+        query.order_by(CPSForwardDecision.created_at.desc(), CPSForwardDecision.id.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    )).all()
+    data = []
+    for decision_row, advertiser_name, publisher_name in rows:
+        item = {
+            "id": decision_row.id,
+            "platform": decision_row.platform,
+            "conversion_id": decision_row.conversion_id,
+            "event_name": decision_row.event_name,
+            "advertiser_id": decision_row.advertiser_id,
+            "advertiser_name": advertiser_name,
+            "publisher_id": decision_row.publisher_id,
+            "publisher_name": publisher_name,
+            "decision": decision_row.decision,
+            "forward_status": decision_row.forward_status,
+            "original_amount": str(decision_row.original_amount),
+            "deducted_amount": str(decision_row.deducted_amount),
+            "final_amount": str(decision_row.final_amount),
+            "currency": decision_row.currency,
+            "volume_deduction_ratio": str(decision_row.volume_deduction_ratio),
+            "amount_deduction_ratio": str(decision_row.amount_deduction_ratio),
+            "rule_snapshot": decision_row.rule_snapshot,
+            "created_at": decision_row.created_at.isoformat() if decision_row.created_at else None,
+        }
+        data.append(item)
+    return {"success": True, "data": data, "total": int(total or 0), "page": page, "page_size": page_size}
+
+
+@router.get("/stats")
+async def cps_stats(
+    advertiser_id: Optional[int] = Query(None, ge=1),
+    publisher_id: Optional[int] = Query(None, ge=1),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    # 币种必须进入 GROUP BY，绝不跨币种求和。
+    query = select(
+        CPSForwardDecision.advertiser_id,
+        CPSForwardDecision.publisher_id,
+        CPSForwardDecision.currency,
+        CPSForwardDecision.decision,
+        CPSForwardDecision.forward_status,
+        func.count(CPSForwardDecision.id).label("event_count"),
+        func.sum(CPSForwardDecision.original_amount).label("original_amount"),
+        func.sum(CPSForwardDecision.deducted_amount).label("deducted_amount"),
+        func.sum(CPSForwardDecision.final_amount).label("final_amount"),
+    )
+    if advertiser_id is not None:
+        query = query.where(CPSForwardDecision.advertiser_id == advertiser_id)
+    if publisher_id is not None:
+        query = query.where(CPSForwardDecision.publisher_id == publisher_id)
+    query = _apply_date_filters(query, CPSForwardDecision.created_at, start_date, end_date)
+    query = query.group_by(
+        CPSForwardDecision.advertiser_id,
+        CPSForwardDecision.publisher_id,
+        CPSForwardDecision.currency,
+        CPSForwardDecision.decision,
+        CPSForwardDecision.forward_status,
+    ).order_by(
+        CPSForwardDecision.currency,
+        CPSForwardDecision.advertiser_id,
+        CPSForwardDecision.publisher_id,
+        CPSForwardDecision.decision,
+        CPSForwardDecision.forward_status,
+    )
+    rows = (await db.execute(query)).all()
+    data = [{
+        "advertiser_id": row.advertiser_id,
+        "publisher_id": row.publisher_id,
+        "currency": row.currency,
+        "decision": row.decision,
+        "forward_status": row.forward_status,
+        "event_count": int(row.event_count or 0),
+        "original_amount": str(row.original_amount or 0),
+        "deducted_amount": str(row.deducted_amount or 0),
+        "final_amount": str(row.final_amount or 0),
+    } for row in rows]
+    return {"success": True, "data": data}
+
+
+@router.get("/forward-logs")
+async def list_cps_forward_logs(
+    advertiser_id: Optional[int] = Query(None, ge=1),
+    publisher_id: Optional[int] = Query(None, ge=1),
+    success: Optional[bool] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+):
+    query = select(
+        PostbackForwardLog, PostbackConversion, Advertiser.advertiser_name,
+        Publisher.publisher_name, CPSForwardDecision
+    ).join(PostbackConversion, PostbackConversion.id == PostbackForwardLog.conversion_id).outerjoin(
+        Advertiser, Advertiser.id == PostbackConversion.advertiser_id
+    ).outerjoin(Publisher, Publisher.id == PostbackForwardLog.publisher_id).outerjoin(
+        CPSForwardDecision,
+        (CPSForwardDecision.platform == PostbackConversion.platform)
+        & (CPSForwardDecision.conversion_id == PostbackConversion.conversion_id)
+        & (CPSForwardDecision.event_name == func.coalesce(PostbackConversion.event_name, ""))
+        & (CPSForwardDecision.publisher_id == PostbackForwardLog.publisher_id),
+    ).where(PostbackForwardLog.publisher_id.is_not(None))
+    if advertiser_id is not None:
+        query = query.where(PostbackConversion.advertiser_id == advertiser_id)
+    if publisher_id is not None:
+        query = query.where(PostbackForwardLog.publisher_id == publisher_id)
+    if success is not None:
+        query = query.where(PostbackForwardLog.success == success)
+    query = _apply_date_filters(query, PostbackForwardLog.created_at, start_date, end_date)
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = (await db.execute(
+        query.order_by(PostbackForwardLog.created_at.desc(), PostbackForwardLog.id.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    )).all()
+    data = []
+    for log, conversion, advertiser_name, publisher_name, decision_row in rows:
+        data.append({
+            "id": log.id,
+            "conversion_record_id": conversion.id,
+            "conversion_id": conversion.conversion_id,
+            "advertiser_id": conversion.advertiser_id,
+            "advertiser_name": advertiser_name,
+            "publisher_id": log.publisher_id,
+            "publisher_name": publisher_name,
+            "success": bool(log.success),
+            "response_status": log.response_status,
+            "error_message": log.error_message,
+            "cps_decision": decision_row.decision if decision_row else None,
+            "cps_forward_status": decision_row.forward_status if decision_row else None,
+            "cps_final_amount": str(decision_row.final_amount) if decision_row else None,
+            "currency": decision_row.currency if decision_row else conversion.currency,
+            "created_at": log.created_at.isoformat() if log.created_at else None,
+            "completed_at": log.completed_at.isoformat() if log.completed_at else None,
+        })
+    return {"success": True, "data": data, "total": int(total or 0), "page": page, "page_size": page_size}
 
 
 @router.get("/options")

@@ -17,3 +17,14 @@ export function updateCpsBinding(id, data) {
 export function deleteCpsBinding(id) {
   return withCsrfMutate(() => request({ url: '/api/v1/cps/bindings/' + id, method: 'delete' }, { returnDataOnly: true }));
 }
+
+
+export function getCpsDecisions(params = {}) {
+  return request({ url: '/api/v1/cps/decisions', method: 'get', params });
+}
+export function getCpsStats(params = {}) {
+  return request({ url: '/api/v1/cps/stats', method: 'get', params });
+}
+export function getCpsForwardLogs(params = {}) {
+  return request({ url: '/api/v1/cps/forward-logs', method: 'get', params });
+}
