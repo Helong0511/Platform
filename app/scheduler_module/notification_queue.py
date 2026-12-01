@@ -36,8 +36,9 @@ local removed = redis.call('ZREM', KEYS[2], ARGV[1])
 if removed == 1
     and redis.call('LLEN', KEYS[1]) == 0
     and redis.call('ZCARD', KEYS[2]) == 0 then
-    -- 入队、领取和 ACK 都在 Redis 内串行执行；确认完全空闲后才删除序号。
+    -- 入队、领取、ACK 和注册表清理均由 Redis 串行执行。
     redis.call('DEL', KEYS[3])
+    redis.call('ZREM', KEYS[4], KEYS[1])
 end
 return removed
 """
@@ -73,6 +74,7 @@ end
 -- 仅当主队列和 processing 都为空时清理序号；死信队列不参与领取序号生命周期。
 if redis.call('LLEN', KEYS[1]) == 0 and redis.call('ZCARD', KEYS[2]) == 0 then
     redis.call('DEL', KEYS[4])
+    redis.call('ZREM', KEYS[5], KEYS[1])
 end
 local now_ms
 if ARGV[3] and ARGV[3] ~= '' then
@@ -175,10 +177,11 @@ async def acknowledge_notification(redis_client, queue_key: str, claim: ClaimedN
     """仅移除当前领取信封；旧 Worker 无法 ACK 其他领取者的信封。"""
     result = await redis_client.eval(
         _ACK_LUA,
-        3,
+        4,
         queue_key,
         processing_key(queue_key),
         f"{queue_key}:claim_sequence",
+        f"notification_queue_registry:{queue_key.split(':')[1]}",
         claim.envelope,
     )
     return int(result) == 1
@@ -222,11 +225,12 @@ async def dead_letter_notification(
     test_clock_ms = "" if now_ms is None else int(now_ms)
     result = await redis_client.eval(
         _DEAD_LETTER_LUA,
-        4,
+        5,
         queue_key,
         processing_key(queue_key),
         dead_letter_key(queue_key),
         f"{queue_key}:claim_sequence",
+        f"notification_queue_registry:{queue_key.split(':')[1]}",
         claim.envelope,
         safe_reason,
         test_clock_ms,
