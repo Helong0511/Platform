@@ -1,7 +1,10 @@
 """汇总通知队列注册表：原子登记、稳定分页与旧队列渐进回填。"""
 from __future__ import annotations
 
+import logging
 import uuid
+
+logger = logging.getLogger(__name__)
 
 _REGISTRY_MAX_ENTRIES = 100000
 _REGISTRY_PRUNE_BATCH = 500
@@ -153,7 +156,15 @@ async def discover_registered_notification_queues(redis_client, frequency: str) 
                 ordered_discovered[offset:offset + _REGISTRY_PAGE_SIZE],
             )
             if registered < 0:
-                raise RuntimeError("notification_queue_registry_capacity_exceeded")
+                # 注册表满时不推进旧队列回填游标，但仍处理已登记队列；
+                # 已登记队列被消费/清理后，下轮会重试当前 SCAN 页。
+                logger.warning(
+                    "通知队列注册表容量已满，暂缓历史回填: frequency=%s cursor=%s",
+                    frequency,
+                    scan_cursor or 0,
+                )
+                next_scan_cursor = int(scan_cursor or 0)
+                break
 
         page = await redis_client.eval(
             _COMMIT_AND_PAGE_LUA,
