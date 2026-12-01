@@ -29,7 +29,7 @@ def test_notification_summary_batch_migration_is_registered_and_checksum_valid()
     root = Path(__file__).resolve().parents[1]
     validated = validate_manifest(root)
     assert any(item.revision == revision for item in validated)
-    assert validated[-1].revision == "20261201_cps_many_to_many_bindings"
+    assert validated[-1].revision == "20261201_cps_z_currency_source_snapshot"
 
 
 
