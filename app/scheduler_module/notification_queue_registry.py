@@ -9,28 +9,31 @@ _REGISTRY_PAGE_SIZE = 100
 _REGISTRY_LOCK_SECONDS = 30
 
 _REGISTER_QUEUES_LUA = """
-local added = 0
+local new_queues = {}
 for i = 3, #ARGV do
     local queue = ARGV[i]
     if not redis.call('ZSCORE', KEYS[1], queue) then
-        if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then
-            local stale = redis.call('ZRANGE', KEYS[1], 0, tonumber(ARGV[2]) - 1)
-            for _, candidate in ipairs(stale) do
-                if redis.call('LLEN', candidate) == 0
-                    and redis.call('ZCARD', candidate .. ':processing') == 0 then
-                    redis.call('ZREM', KEYS[1], candidate)
-                    redis.call('DEL', candidate .. ':claim_sequence')
-                end
-            end
-        end
-        if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then
-            return -1
-        end
-        redis.call('ZADD', KEYS[1], 0, queue)
-        added = added + 1
+        table.insert(new_queues, queue)
     end
 end
-return added
+if redis.call('ZCARD', KEYS[1]) + #new_queues > tonumber(ARGV[1]) then
+    local stale = redis.call('ZRANGE', KEYS[1], 0, tonumber(ARGV[2]) - 1)
+    for _, candidate in ipairs(stale) do
+        if redis.call('LLEN', candidate) == 0
+            and redis.call('ZCARD', candidate .. ':processing') == 0 then
+            redis.call('ZREM', KEYS[1], candidate)
+            redis.call('DEL', candidate .. ':claim_sequence')
+        end
+    end
+end
+-- 容量预检通过后才批量写入，避免失败返回前留下半批注册项。
+if redis.call('ZCARD', KEYS[1]) + #new_queues > tonumber(ARGV[1]) then
+    return -1
+end
+for _, queue in ipairs(new_queues) do
+    redis.call('ZADD', KEYS[1], 0, queue)
+end
+return #new_queues
 """
 
 _COMMIT_AND_PAGE_LUA = """
@@ -141,11 +144,16 @@ async def discover_registered_notification_queues(redis_client, frequency: str) 
                 discovered.add(key[:-len(":processing")])
             else:
                 discovered.add(key)
-        registered = await register_notification_queues(
-            redis_client, frequency, sorted(discovered)
-        )
-        if registered < 0:
-            raise RuntimeError("notification_queue_registry_capacity_exceeded")
+        # 分块避免单次 Lua 参数列表随 Redis SCAN 响应页无界增长。
+        ordered_discovered = sorted(discovered)
+        for offset in range(0, len(ordered_discovered), _REGISTRY_PAGE_SIZE):
+            registered = await register_notification_queues(
+                redis_client,
+                frequency,
+                ordered_discovered[offset:offset + _REGISTRY_PAGE_SIZE],
+            )
+            if registered < 0:
+                raise RuntimeError("notification_queue_registry_capacity_exceeded")
 
         page = await redis_client.eval(
             _COMMIT_AND_PAGE_LUA,
