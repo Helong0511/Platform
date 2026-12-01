@@ -183,7 +183,10 @@ if not redis.call('ZSCORE', KEYS[2], KEYS[1]) then
     end
 end
 local new_length = redis.call('LPUSH', KEYS[1], ARGV[3])
-redis.call('ZADD', KEYS[2], 0, KEYS[1])
+local redis_time = redis.call('TIME')
+local now_ms = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+-- 每次新入队都重置发现优先级，确保已被游标越过的队列及时重新可见。
+redis.call('ZADD', KEYS[2], now_ms, KEYS[1])
 redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
 return new_length
 """
