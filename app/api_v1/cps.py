@@ -308,6 +308,7 @@ async def list_cps_forward_logs(
         (CPSForwardDecision.platform == PostbackConversion.platform)
         & (CPSForwardDecision.conversion_id == PostbackConversion.conversion_id)
         & (CPSForwardDecision.event_name == func.coalesce(PostbackConversion.event_name, ""))
+        & (CPSForwardDecision.advertiser_id == PostbackConversion.advertiser_id)
         & (CPSForwardDecision.publisher_id == PostbackForwardLog.publisher_id),
     ).where(PostbackForwardLog.publisher_id.is_not(None))
     if advertiser_id is not None:
