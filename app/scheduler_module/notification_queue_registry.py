@@ -41,7 +41,17 @@ if redis.call('ZCARD', KEYS[1]) + #new_queues > tonumber(ARGV[1]) then
     return -1
 end
 for _, queue in ipairs(new_queues) do
-    redis.call('ZADD', KEYS[1], initial_score, queue)
+    local score = initial_score
+    if redis.call('LLEN', queue) == 0 then
+        local earliest = redis.call(
+            'ZRANGE', queue .. ':processing', 0, 0, 'WITHSCORES'
+        )
+        if #earliest > 0 then
+            -- processing-only 历史队列按真实租约截止时间登记；已过期项立即 due。
+            score = tonumber(earliest[2])
+        end
+    end
+    redis.call('ZADD', KEYS[1], score, queue)
 end
 return #new_queues
 """
