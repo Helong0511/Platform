@@ -13,7 +13,14 @@ _REGISTRY_LOCK_SECONDS = 30
 
 _REGISTER_QUEUES_LUA = """
 local new_queues = {}
-for i = 3, #ARGV do
+local initial_score = tonumber(ARGV[3])
+if initial_score < 0 then
+    local redis_time = redis.call('TIME')
+    initial_score = tonumber(redis_time[1]) * 1000
+        + math.floor(tonumber(redis_time[2]) / 1000)
+        + math.abs(initial_score)
+end
+for i = 4, #ARGV do
     local queue = ARGV[i]
     if not redis.call('ZSCORE', KEYS[1], queue) then
         table.insert(new_queues, queue)
@@ -34,7 +41,7 @@ if redis.call('ZCARD', KEYS[1]) + #new_queues > tonumber(ARGV[1]) then
     return -1
 end
 for _, queue in ipairs(new_queues) do
-    redis.call('ZADD', KEYS[1], 0, queue)
+    redis.call('ZADD', KEYS[1], initial_score, queue)
 end
 return #new_queues
 """
@@ -94,7 +101,13 @@ def registry_key(frequency: str) -> str:
     return f"notification_queue_registry:{frequency}"
 
 
-async def register_notification_queues(redis_client, frequency: str, queue_keys: list[str]) -> int:
+async def register_notification_queues(
+    redis_client,
+    frequency: str,
+    queue_keys: list[str],
+    *,
+    initial_delay_ms: int = 0,
+) -> int:
     if not queue_keys:
         return 0
     result = await redis_client.eval(
@@ -103,6 +116,7 @@ async def register_notification_queues(redis_client, frequency: str, queue_keys:
         registry_key(frequency),
         _REGISTRY_MAX_ENTRIES,
         _REGISTRY_PRUNE_BATCH,
+        -abs(initial_delay_ms) if initial_delay_ms else 0,
         *sorted(set(queue_keys)),
     )
     return int(result)
@@ -164,6 +178,7 @@ async def discover_registered_notification_queues(redis_client, frequency: str) 
                 redis_client,
                 frequency,
                 ordered_discovered[offset:offset + _REGISTRY_PAGE_SIZE],
+                initial_delay_ms=1000,
             )
             if registered < 0:
                 # 注册表满时不推进旧队列回填游标，但仍处理已登记队列；
