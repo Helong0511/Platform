@@ -71,10 +71,7 @@ WHERE TABLE_SCHEMA = DATABASE()
     'postback_forward_queue'
   );
 
-SELECT COUNT(*) AS forward_queue_rows
-FROM postback_forward_queue;
-
-SELECT DATA_LENGTH, INDEX_LENGTH
+SELECT TABLE_ROWS AS estimated_forward_queue_rows, DATA_LENGTH, INDEX_LENGTH
 FROM information_schema.TABLES
 WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME = 'postback_forward_queue';
