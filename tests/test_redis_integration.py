@@ -531,7 +531,8 @@ async def test_real_redis_notification_queue_capacity_is_atomic(frequency, ttl_s
         assert rejected == 0
         assert await redis.lrange(queue_key, 0, -1) == before
     finally:
-        await redis.delete(queue_key, f"notification_queue_registry:{frequency}")
+        await redis.delete(queue_key)
+        await redis.zrem(registry_key(frequency), queue_key)
         await redis.aclose()
 
 
@@ -785,8 +786,8 @@ async def test_real_redis_notification_enqueue_registry_ack_cleanup_and_race():
     finally:
         await redis.delete(
             queue_key, f"{queue_key}:processing", f"{queue_key}:claim_sequence",
-            registry,
         )
+        await redis.zrem(registry, queue_key)
         await redis.aclose()
 
 
@@ -843,5 +844,6 @@ async def test_real_redis_notification_registry_prunes_only_empty_entries_and_fa
         assert await register_notification_queues(redis, "hourly", [second]) == 1
         assert await redis.zscore(registry, second) is not None
     finally:
-        await redis.delete(registry, first, second, third)
+        await redis.delete(first, second, third)
+        await redis.zrem(registry, first, second, third)
         await redis.aclose()
