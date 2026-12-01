@@ -9,7 +9,6 @@
 - `notification_queue_registry:hourly`：小时队列注册表。
 - `notification_queue_registry:daily`：每日队列注册表。
 - `notification_queue_registry:{frequency}:scan_cursor`：历史/旧版本队列渐进回填游标。
-- `notification_queue_registry:{frequency}:page_cursor`：注册表字典序分页游标。
 - `notification_queue_registry:{frequency}:lock`：消费者发现锁，使用随机 token fencing。
 
 注册表最多容纳 100,000 个队列成员。只有主队列 `LLEN=0` 且 processing `ZCARD=0` 时才允许删除成员。死信列表是审计保留区，不属于待消费工作，不阻止注销。
@@ -19,8 +18,8 @@
 1. 新生产者在一个 Lua 脚本中完成主队列 `LPUSH`、注册表 `ZADD` 和队列 TTL 更新。
 2. 容量达到上限且无法回收空闲成员时，Lua 返回负值；调用方沿用实时通知降级路径，不静默丢弃通知。
 3. ACK、死信迁移和空队列清理在 Lua 中检查主队列与 processing 是否均为空，再删除 claim sequence 并注销注册项。
-4. 注册表分页、游标更新和发现锁 token 校验在同一 Lua 中完成。锁过期的旧 Worker 不能覆盖新 Worker 的分页游标。
-5. 字典序分页使用固定 score，单页最多 100 个成员；到尾后回绕。游标后方新登记的队列会在下一轮回绕时被发现。
+4. 注册表 due 队列读取、调度时间更新、回填游标更新和发现锁 token 校验在同一 Lua 中完成。锁过期的旧 Worker 不能覆盖新 Worker 的回填游标。
+5. 注册表按 Redis 服务端时间调度：新入队会把队列 score 重置为当前时间；主队列仍有消息时将其推迟 1ms，避免单个大队列霸占第一页；仅剩 processing 时，下一次发现时间对齐最早租约截止时间。每页最多 100 个 due 队列。
 6. processing-only 队列继续留在注册表中，直到租约被回收并 ACK/死信，或运维确认清理。
 
 ## 历史队列与滚动升级
@@ -36,7 +35,7 @@
 1. 先在隔离 Redis DB14 运行 `tests/test_redis_integration.py` 中通知队列注册表相关集成测试。
 2. 部署代码后观察两个注册表的 `ZCARD`，确认远低于 100,000。
 3. 观察 `scan_cursor` 是否持续变化，确认旧队列回填持续推进。
-4. 观察 `page_cursor` 是否循环推进，确认注册队列可以持续被处理。
+4. 观察 due 队列是否持续被处理，并确认新入队会立即重置队列发现优先级。
 5. 对仍有 processing 项的队列，确认注册表成员未被删除；租约到期后确认回收、ACK/死信和注销符合预期。
 6. 检查应用日志中的“通知队列注册表容量已满”与“通知队列已满或注册表容量达到上限”信息。出现时先确认空闲成员是否持续被清理，不要直接提高容量掩盖积压。
 7. 在真实生产 Redis 上完成回填/消费验证之前，不得关闭 Issue #261 或宣称迁移完成。
