@@ -112,41 +112,48 @@ REASON_EXPIRED = "令牌已过期"
 
 def _outer_encode(data: bytes) -> str:
     """
-    将任意字节串编码为 58 进制「大整数」字符串（高位在前）。
+    将任意字节串编码为 58 进制字符串，并保留前导零字节。
 
-    算法要点：
-    - ``int.from_bytes(..., "big")`` 与解码端 ``to_bytes`` 对称，保证 round-trip。
-    - ``data`` 全为 \\x00 时整数为 0，单独映射为字母表首字符（与 while 循环分支一致）。
-    - 复杂度 O(len(data)) 数量级的除法次数，payload 尺英寸级可忽略。
+    大整数转换本身会丢失前导零，因此按 Base58 约定将每个前导零字节编码为
+    一个字母表首字符；解码端按相同规则还原，确保任意 bytes 都能无损往返。
     """
-    num = int.from_bytes(data, "big")
-    if num == 0:
-        # 全零字节：divmod 循环不会执行，约定输出单个「零」符号
+    if not data:
         return _OUTER_ALPHABET[0]
+
+    leading_zero_count = len(data) - len(data.lstrip(b"\\x00"))
+    payload = data[leading_zero_count:]
+    if not payload:
+        return _OUTER_ALPHABET[0] * leading_zero_count
+
+    num = int.from_bytes(payload, "big")
     out = []
-    radix = _OUTER_RADIX
     while num:
-        num, r = divmod(num, radix)
-        out.append(_OUTER_ALPHABET[r])
-    return "".join(reversed(out))
+        num, remainder = divmod(num, _OUTER_RADIX)
+        out.append(_OUTER_ALPHABET[remainder])
+    return (_OUTER_ALPHABET[0] * leading_zero_count) + "".join(reversed(out))
 
 
 def _outer_decode(s: str) -> bytes:
     """
-    ``_outer_encode`` 的逆。输入串须已全部落在 ``_OUTER_MAP`` 中，否则抛「外层字符非法」。
-
-    字节长度还原：解码得到整数后，用 ``bit_length`` 推最小字节数（至少 1），再
-    ``to_bytes(..., "big")``。须与 encode 端对大端整数的解释一致。
+    ``_outer_encode`` 的逆；保留 Base58 前导零标记，恢复原始字节长度。
     """
+    if not s:
+        raise ValueError("外层字符串为空")
+
+    leading_zero_count = len(s) - len(s.lstrip(_OUTER_ALPHABET[0]))
+    payload = s[leading_zero_count:]
     num = 0
-    radix = _OUTER_RADIX
-    for c in s:
-        if c not in _OUTER_MAP:
+    for char in payload:
+        if char not in _OUTER_MAP:
             raise ValueError("外层字符非法")
-        num = num * radix + _OUTER_MAP[c]
-    # 与 int.from_bytes 配对：最少 1 字节，避免 0 映射成空 bytes
-    length = max(1, (num.bit_length() + 7) // 8)
-    return num.to_bytes(length, "big")
+        num = num * _OUTER_RADIX + _OUTER_MAP[char]
+
+    if not payload:
+        decoded = b""
+    else:
+        length = max(1, (num.bit_length() + 7) // 8)
+        decoded = num.to_bytes(length, "big")
+    return (b"\\x00" * leading_zero_count) + decoded
 
 
 def _max_combined_bytes_for_outer_char_limit(max_chars: int) -> int:
