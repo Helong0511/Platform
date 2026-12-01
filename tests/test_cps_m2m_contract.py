@@ -24,5 +24,5 @@ def test_cps_decision_identity_includes_target_publisher():
 
 def test_cps_amount_snapshot_is_separate_from_cpl_conversion_amount():
     columns = CPSForwardDecision.__table__.columns
-    assert {"original_amount", "deducted_amount", "final_amount", "rule_snapshot"} <= set(columns.keys())
+    assert {"original_amount", "deducted_amount", "final_amount", "currency_source", "rule_snapshot"} <= set(columns.keys())
     assert columns["publisher_id"].nullable is False

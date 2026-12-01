@@ -78,7 +78,7 @@ def _conversion():
     return SimpleNamespace(
         id=500, platform="network-a", conversion_id="conv-500",
         event_name="purchase", advertiser_id=9,
-        payout=Decimal("20.000000"), currency="USD",
+        payout=Decimal("20.000000"), currency="USD", currency_source="upstream_payload",
     )
 
 
@@ -104,6 +104,8 @@ async def test_cps_fans_out_to_each_active_publisher_with_independent_amount_sna
     assert by_publisher[11].final_amount == Decimal("18.000000")
     assert by_publisher[22].final_amount == Decimal("15.000000")
     assert all(row.cps_decision_id is not None for row in queue_rows)
+    assert {item.currency_source for item in decisions} == {"upstream_payload"}
+    assert all('"currency_source":"upstream_payload"' in item.rule_snapshot for item in decisions)
 
 
 @pytest.mark.asyncio
