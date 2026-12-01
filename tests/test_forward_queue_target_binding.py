@@ -44,7 +44,7 @@ def _install_owned_lease_stubs(monkeypatch, task):
 @pytest.mark.asyncio
 async def test_publisher_worker_passes_persisted_target_not_click_inference(monkeypatch):
     conversion = SimpleNamespace(id=10, click_id=None)
-    task = SimpleNamespace(id=20, conversion_id=10, publisher_id=31, product_id=None, retry_count=0, lease_token="a" * 32)
+    task = SimpleNamespace(id=20, conversion_id=10, publisher_id=31, product_id=None, cps_decision_id=444, retry_count=0, lease_token="a" * 32)
     db = _FakeDB(conversion, SimpleNamespace(id=100, success=False))
     _install_owned_lease_stubs(monkeypatch, task)
     captured = {}
@@ -52,6 +52,7 @@ async def test_publisher_worker_passes_persisted_target_not_click_inference(monk
     monkeypatch.setattr(PostbackForwarder, "forward_to_publisher", forward)
     await forward_tasks.process_single_task(db, task)
     assert captured["target_publisher_id"] == 31
+    assert captured["cps_decision_id"] == 444
     assert "target_product_id" not in captured
     assert db.deleted == [task]
     assert db.committed is True
