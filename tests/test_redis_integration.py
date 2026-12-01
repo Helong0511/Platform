@@ -20,6 +20,12 @@ from redis.asyncio import Redis
 from app.core import short_link_click_counter as counter
 from app.core.cap.redis_counter import RedisCapManager
 from app.core.postback.notifier import _enqueue_notification_with_limit
+from app.scheduler_module.notification_queue_registry import (
+    discover_registered_notification_queues,
+    register_notification_queues,
+    registry_key,
+    remove_empty_notification_queue,
+)
 from app.scheduler_module.notification_queue import (
     acknowledge_notification,
     claim_notification,
@@ -495,7 +501,7 @@ async def test_real_redis_telegram_shared_backoff_ttl_never_shrinks():
 async def test_real_redis_notification_queue_capacity_is_atomic(frequency, ttl_seconds):
     """并发入队竞争最后容量槽位时不得超过上限，且入队与 TTL 同步原子提交。"""
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
-    queue_key = f"ci:notification-queue:{frequency}:{uuid.uuid4().hex}"
+    queue_key = f"notification_queue:{frequency}:ci-{uuid.uuid4().hex}"
     max_size = 7
     try:
         assert await redis.ping() is True
@@ -741,4 +747,98 @@ async def test_real_redis_notification_leases_use_redis_server_clock():
         assert "redis.call('TIME')" in notification_queue._DEAD_LETTER_LUA
     finally:
         await redis.delete(queue_key, processing_key, dead_key, sequence_key)
+        await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_real_redis_notification_enqueue_registry_ack_cleanup_and_race():
+    """生产者登记与入队原子提交；ACK/清理不能与新入队发生丢失竞态。"""
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    queue_key = f"notification_queue:hourly:registry-race-{uuid.uuid4().hex}"
+    registry = registry_key("hourly")
+    try:
+        assert await redis.ping() is True
+        await redis.delete(queue_key, f"{queue_key}:processing", f"{queue_key}:claim_sequence")
+        assert await _enqueue_notification_with_limit(
+            redis, queue_key, '{"id":"one"}', 7200, max_size=10
+        ) == 1
+        assert await redis.zscore(registry, queue_key) is not None
+
+        claim = await claim_notification(redis, queue_key, delivery_id="registry-ack")
+        assert claim is not None
+        assert await acknowledge_notification(redis, queue_key, claim) is True
+        assert await redis.zscore(registry, queue_key) is None
+        assert await redis.exists(f"{queue_key}:claim_sequence") == 0
+
+        # 并发执行空队列清理与新生产者入队。Redis Lua 串行化后，非空队列必须仍注册。
+        await asyncio.gather(
+            remove_empty_notification_queue(redis, queue_key),
+            _enqueue_notification_with_limit(
+                redis, queue_key, '{"id":"concurrent"}', 7200, max_size=10
+            ),
+        )
+        assert await redis.llen(queue_key) == 1
+        assert await redis.zscore(registry, queue_key) is not None
+    finally:
+        await redis.delete(
+            queue_key, f"{queue_key}:processing", f"{queue_key}:claim_sequence",
+            registry,
+        )
+        await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_real_redis_notification_registry_paginates_and_wraps_without_omissions():
+    """固定成员名的 ZSET 字典序分页可循环遍历，不依赖 SCAN 返回条数。"""
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    suffix = uuid.uuid4().hex
+    registry = registry_key("daily")
+    scan_cursor = "notification_queue_registry:daily:scan_cursor"
+    page_cursor = "notification_queue_registry:daily:page_cursor"
+    lock_key = "notification_queue_registry:daily:lock"
+    keys = [f"notification_queue:daily:registry-{suffix}-{i:04d}" for i in range(205)]
+    try:
+        assert await redis.ping() is True
+        await redis.delete(registry, scan_cursor, page_cursor, lock_key)
+        assert await register_notification_queues(redis, "daily", keys) == len(keys)
+
+        first = await discover_registered_notification_queues(redis, "daily")
+        second = await discover_registered_notification_queues(redis, "daily")
+        third = await discover_registered_notification_queues(redis, "daily")
+        wrapped = await discover_registered_notification_queues(redis, "daily")
+
+        assert len(first) == 100
+        assert len(second) == 100
+        assert len(third) == 5
+        assert first + second + third == sorted(keys)
+        assert wrapped == first
+    finally:
+        await redis.delete(registry, scan_cursor, page_cursor, lock_key)
+        await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_real_redis_notification_registry_prunes_only_empty_entries_and_fails_closed(monkeypatch):
+    """注册表达到容量时只清理确认空闲的队列；活跃队列不能被挤出注册表。"""
+    import app.scheduler_module.notification_queue_registry as registry_module
+
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    registry = registry_key("hourly")
+    first = f"notification_queue:hourly:capacity-{uuid.uuid4().hex}-1"
+    second = f"notification_queue:hourly:capacity-{uuid.uuid4().hex}-2"
+    third = f"notification_queue:hourly:capacity-{uuid.uuid4().hex}-3"
+    try:
+        assert await redis.ping() is True
+        monkeypatch.setattr(registry_module, "_REGISTRY_MAX_ENTRIES", 1)
+        assert await register_notification_queues(redis, "hourly", [first]) == 1
+        await redis.lpush(first, "active")
+        assert await register_notification_queues(redis, "hourly", [second]) == -1
+        assert await redis.zscore(registry, first) is not None
+        assert await redis.zscore(registry, second) is None
+
+        await redis.delete(first)
+        assert await register_notification_queues(redis, "hourly", [second]) == 1
+        assert await redis.zscore(registry, second) is not None
+    finally:
+        await redis.delete(registry, first, second, third)
         await redis.aclose()
