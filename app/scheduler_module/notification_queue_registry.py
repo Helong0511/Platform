@@ -178,7 +178,7 @@ async def discover_registered_notification_queues(redis_client, frequency: str) 
 
         page = await redis_client.eval(
             _COMMIT_AND_PAGE_LUA,
-            4,
+            3,
             lock_key,
             cursor_key,
             registry,
