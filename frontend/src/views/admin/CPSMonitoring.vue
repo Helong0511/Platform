@@ -9,6 +9,7 @@
         <el-select v-model="filters.publisher_id" clearable filterable placeholder="全部下游渠道">
           <el-option v-for="item in options.publishers" :key="item.id" :label="item.name" :value="item.id" />
         </el-select>
+        <el-input v-model="filters.currency" clearable maxlength="10" placeholder="币种，如 USD" class="currency-filter" @keyup.enter="refresh" />
         <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" />
         <el-button type="primary" @click="refresh">查询</el-button>
         <el-button @click="reset">重置</el-button>
@@ -82,7 +83,7 @@ import { getCpsBindingOptions, getCpsDecisions, getCpsStats, getCpsForwardLogs }
 const loading = ref(false);
 const activeTab = ref('stats');
 const options = reactive({ advertisers: [], publishers: [] });
-const filters = reactive({ advertiser_id: undefined, publisher_id: undefined });
+const filters = reactive({ advertiser_id: undefined, publisher_id: undefined, currency: '' });
 const dateRange = ref([]);
 const page = ref(1);
 const pageSize = ref(20);
@@ -94,7 +95,9 @@ const logTotal = ref(0);
 
 function params() {
   return {
-    ...filters,
+    advertiser_id: filters.advertiser_id,
+    publisher_id: filters.publisher_id,
+    currency: filters.currency.trim().toUpperCase() || undefined,
     start_date: dateRange.value?.[0] || undefined,
     end_date: dateRange.value?.[1] || undefined
   };
@@ -130,6 +133,7 @@ async function refresh() {
 function reset() {
   filters.advertiser_id = undefined;
   filters.publisher_id = undefined;
+  filters.currency = '';
   dateRange.value = [];
   page.value = 1;
   loadActiveTab();
@@ -149,6 +153,7 @@ onMounted(async () => {
 <style scoped>
 .filters { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px; }
 .filters .el-select { width:220px; }
+.currency-filter { width:150px; }
 .pagination { display:flex; justify-content:flex-end; margin-top:18px; }
 .note { margin-top:16px; }
 </style>

@@ -235,6 +235,7 @@ async def list_decisions(
 async def cps_stats(
     advertiser_id: Optional[int] = Query(None, ge=1),
     publisher_id: Optional[int] = Query(None, ge=1),
+    currency: Optional[str] = Query(None, min_length=3, max_length=10),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
@@ -255,6 +256,8 @@ async def cps_stats(
         query = query.where(CPSForwardDecision.advertiser_id == advertiser_id)
     if publisher_id is not None:
         query = query.where(CPSForwardDecision.publisher_id == publisher_id)
+    if currency:
+        query = query.where(CPSForwardDecision.currency == currency.strip().upper())
     if not start_date and not end_date:
         # 默认只聚合最近 30 天，避免全历史大表统计造成无界扫描。
         query = query.where(CPSForwardDecision.created_at >= get_app_now_naive() - timedelta(days=30))
@@ -291,6 +294,7 @@ async def cps_stats(
 async def list_cps_forward_logs(
     advertiser_id: Optional[int] = Query(None, ge=1),
     publisher_id: Optional[int] = Query(None, ge=1),
+    currency: Optional[str] = Query(None, min_length=3, max_length=10),
     success: Optional[bool] = Query(None),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
@@ -315,6 +319,11 @@ async def list_cps_forward_logs(
         query = query.where(PostbackConversion.advertiser_id == advertiser_id)
     if publisher_id is not None:
         query = query.where(PostbackForwardLog.publisher_id == publisher_id)
+    if currency:
+        query = query.where(
+            func.upper(func.coalesce(CPSForwardDecision.currency, PostbackConversion.currency))
+            == currency.strip().upper()
+        )
     if success is not None:
         query = query.where(PostbackForwardLog.success == success)
     query = _apply_date_filters(query, PostbackForwardLog.created_at, start_date, end_date)
