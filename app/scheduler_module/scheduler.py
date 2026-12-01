@@ -293,6 +293,20 @@ async def execute_task_with_lock(
                     )
                     return
 
+                # 超时不等于旧 Worker 已退出。完整 fencing 尚未落地前，
+                # 对陈旧 running 状态同样 fail closed，禁止进入队列等待抢占。
+                log_scheduled_task_skip(
+                    task_name,
+                    "任务超过执行阈值，拒绝自动抢占，需运维核实后恢复",
+                    detail=(
+                        f"holder_pid={task_record.last_run_pid} "
+                        f"holder_host={task_record.last_run_host} "
+                        f"elapsed_sec={elapsed:.1f} "
+                        f"timeout_sec={task_lock_timeout}"
+                    ),
+                )
+                return
+
         if not task_record or not task_record.cron_expression:
             # 如果没有找到任务记录或没有cron表达式，直接执行
             cron_expression = None

@@ -99,7 +99,7 @@ async def test_acquire_task_lock_uses_database_time_not_fast_worker_clock(monkey
 
 
 @pytest.mark.asyncio
-async def test_acquire_task_lock_recovers_stale_row_using_database_time(monkeypatch):
+async def test_acquire_task_lock_fails_closed_for_stale_row_until_worker_exit_is_verified(monkeypatch):
     db_now = datetime(2026, 11, 21, 12, 0, 0)
     record = _task_record(db_now=db_now, elapsed_seconds=400)
     db = _FakeSession(db_now=db_now)
@@ -120,14 +120,15 @@ async def test_acquire_task_lock_recovers_stale_row_using_database_time(monkeypa
         "clock-test", timeout_seconds=300
     )
 
-    assert acquired is True
-    assert session is db
+    assert acquired is False
+    assert session is None
     assert record.is_running is True
-    assert record.last_run_time == db_now
-    assert record.run_count == 5
-    assert db.info["scheduler_lock_run_count"] == 5
-    assert db.committed is True
-    assert db.closed is False
+    assert record.last_run_time == db_now - timedelta(seconds=400)
+    assert record.run_count == 4
+    assert db.info == {}
+    assert db.committed is False
+    assert db.rolled_back is True
+    assert db.closed is True
 
 
 @pytest.mark.asyncio
@@ -188,14 +189,23 @@ async def test_scheduler_stale_precheck_uses_database_clock(monkeypatch):
 
     monkeypatch.setattr(scheduler, "submit_task_to_queue", submit_task_to_queue)
 
+    skipped = []
+    monkeypatch.setattr(
+        scheduler,
+        "log_scheduled_task_skip",
+        lambda task_name, reason, **kwargs: skipped.append((task_name, reason, kwargs)),
+    )
+
     await scheduler.execute_task_with_lock("clock-test", lambda: None)
 
-    assert "task_func" in queued
+    assert queued == {}
     assert db.closed is True
     assert any(
         "UTC_TIMESTAMP" in str(statement.compile(dialect=mysql.dialect())).upper()
         for statement in db.executed
     )
+    assert skipped
+    assert skipped[0][1] == "任务超过执行阈值，拒绝自动抢占，需运维核实后恢复"
 
 
 

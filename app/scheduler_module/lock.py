@@ -9,7 +9,7 @@
 - 被 ``scheduler.execute_task_with_lock`` 调用
 
 注意事项：
-1. 锁标识包含 host+pid，防止僵尸锁；异常退出依赖超时回收
+1. 锁标识包含 host+pid，防止僵尸锁；异常退出在 fencing 完成前必须人工核实后恢复；禁止仅凭超时自动抢占
 2. 任务执行时间超过 DEFAULT_TIMEOUT_SECONDS 可能导致锁被误释放，须合理设置超时
 """
 import asyncio
@@ -187,16 +187,18 @@ def _resolve_stale_running_lock(
             return False
         time_diff = (now_app - last_run_app).total_seconds()
         if time_diff > timeout_seconds:
-            logger.warning(
-                "任务 %s 执行超时（%.1f秒），释放锁。上次执行进程: PID %s@%s",
+            # 超过阈值只能证明任务记录陈旧，不能证明旧 Worker 已退出。
+            # 旧协程/线程或网络分区中的进程仍可能产生业务副作用；在完整 fencing
+            # 上线前禁止自动抢占，避免两个 Worker 并行执行同一任务。
+            logger.error(
+                "任务 %s 已超过执行阈值（%.1f秒），但无法证明旧 Worker 已退出；"
+                "拒绝自动抢占，需运维核实进程与副作用后人工恢复。持有者: PID %s@%s",
                 task_name,
                 time_diff,
                 task_record.last_run_pid,
                 task_record.last_run_host,
             )
-            task_record.is_running = False
-            task_record.last_error = "任务执行超时，自动释放锁"
-            return True
+            return False
 
         logger.debug(
             "任务 %s 正在运行中（进程ID: %s, 主机: %s，运行时间: %.1f秒），跳过本次执行",
