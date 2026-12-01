@@ -19,6 +19,7 @@ for i = 3, #ARGV do
                 if redis.call('LLEN', candidate) == 0
                     and redis.call('ZCARD', candidate .. ':processing') == 0 then
                     redis.call('ZREM', KEYS[1], candidate)
+                    redis.call('DEL', candidate .. ':claim_sequence')
                 end
             end
         end
