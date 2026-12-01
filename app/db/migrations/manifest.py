@@ -288,6 +288,13 @@ MIGRATION_MANIFEST: tuple[Migration, ...] = (
         ),
     ),
 
+    Migration(
+        revision="20261201_cps_z_currency_source_snapshot",
+        path="sql/migrations/20261201_cps_z_currency_source_snapshot.sql",
+        sha256="d70b5009ca989a08fb49d87d9e4f5a602b66a2c242223319d821251e7e31b10f",
+        depends_on=("20261201_cps_many_to_many_bindings",),
+    ),
+
 )
 
 _REVISION_PATTERN = re.compile(r"^20[0-9]{6}_[a-z0-9_]+$")
