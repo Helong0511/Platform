@@ -330,7 +330,6 @@ async def list_cps_forward_logs(
             "publisher_name": publisher_name,
             "success": bool(log.success),
             "response_status": log.response_status,
-            "error_message": log.error_message,
             "cps_decision": decision_row.decision if decision_row else None,
             "cps_forward_status": decision_row.forward_status if decision_row else None,
             "cps_final_amount": str(decision_row.final_amount) if decision_row else None,
