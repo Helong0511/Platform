@@ -86,7 +86,7 @@ async def test_fallback_notification_task_is_tracked_until_completion(monkeypatc
         return True
 
     monkeypatch.setattr(notifier, "_send_fallback_notification_with_fresh_session", _send)
-    task = notifier._schedule_fallback_notification(
+    task = await notifier._schedule_fallback_notification(
         conversion_id=91,
         message="fallback",
         telegram_chat_id="-100123",
