@@ -18,6 +18,8 @@ def test_cps_volume_decision_is_deterministic_and_target_scoped():
     first = _event_publisher_identity(conversion, 1, 101)
     same_target_retry = _event_publisher_identity(conversion, 101)
     other_target = _event_publisher_identity(conversion, 1, 202)
+    other_advertiser_same_target = _event_publisher_identity(conversion, 2, 101)
+    assert first != other_advertiser_same_target
     assert _volume_deducted(first, Decimal("0.37")) == _volume_deducted(
         same_target_retry, Decimal("0.37")
     )

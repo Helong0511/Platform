@@ -1,5 +1,6 @@
 """CPS 中转配对配置管理 API（仅管理员）。"""
 from decimal import Decimal, InvalidOperation
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -9,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import require_admin
-from app.core.utils import parse_date_to_app_timezone
+from app.core.utils import get_app_now_naive, parse_date_to_app_timezone
 from app.models.models import (
     Advertiser, Publisher, CPSBindingConfig, CPSForwardDecision,
     PostbackForwardLog, PostbackConversion,
@@ -254,6 +255,9 @@ async def cps_stats(
         query = query.where(CPSForwardDecision.advertiser_id == advertiser_id)
     if publisher_id is not None:
         query = query.where(CPSForwardDecision.publisher_id == publisher_id)
+    if not start_date and not end_date:
+        # 默认只聚合最近 30 天，避免全历史大表统计造成无界扫描。
+        query = query.where(CPSForwardDecision.created_at >= get_app_now_naive() - timedelta(days=30))
     query = _apply_date_filters(query, CPSForwardDecision.created_at, start_date, end_date)
     query = query.group_by(
         CPSForwardDecision.advertiser_id,
