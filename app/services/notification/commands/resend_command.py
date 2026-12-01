@@ -11,7 +11,7 @@ from sqlalchemy.future import select
 from app.core.errors import ErrorCode
 from app.core.exceptions import raise_api_exception
 from app.core.postback.forwarder import PostbackForwarder
-from app.models.models import PostbackConversion, PostbackForwardLog, User, UserRole
+from app.models.models import PostbackConversion, PostbackForwardLog, CPSForwardDecision, User, UserRole
 from app.services.notification.helpers import (
     assert_conversion_resend_access,
     get_user_client_ids,
@@ -25,6 +25,60 @@ class ResendNotificationCommand:
 
     def __init__(self, db: AsyncSession):
         self.db = db
+
+
+    async def _forward_conversion_targets(self, conversion, publisher_id: int | None = None):
+        """CPS 事件按已冻结决策逐目标补发；无 CPS 决策时保持旧行为。"""
+        if getattr(conversion, "platform", None) and getattr(conversion, "conversion_id", None):
+            query = select(CPSForwardDecision).where(
+                CPSForwardDecision.platform == conversion.platform,
+                CPSForwardDecision.conversion_id == conversion.conversion_id,
+                CPSForwardDecision.event_name == (getattr(conversion, "event_name", None) or ""),
+                CPSForwardDecision.advertiser_id == getattr(conversion, "advertiser_id", None),
+            )
+            if publisher_id is not None:
+                query = query.where(CPSForwardDecision.publisher_id == publisher_id)
+            decisions = (await self.db.execute(query.order_by(CPSForwardDecision.publisher_id))).scalars().all()
+        else:
+            decisions = []
+        decisions = decisions or []
+        if decisions:
+            logs = []
+            for decision in decisions:
+                if decision.decision == "volume_deducted":
+                    continue
+                try:
+                    log = await PostbackForwarder.forward_to_publisher(
+                        conversion=conversion,
+                        db=self.db,
+                        target_publisher_id=decision.publisher_id,
+                        cps_decision_id=decision.id,
+                    )
+                    if log is not None:
+                        logs.append(log)
+                    else:
+                        logs.append(type("CPSForwardFailure", (), {"id": None, "success": False})())
+                except Exception as exc:
+                    logger.error(
+                        "CPS 人工补发目标失败，继续处理其他下游：publisher_id=%s error_type=%s",
+                        decision.publisher_id,
+                        type(exc).__name__,
+                    )
+                    logs.append(type("CPSForwardFailure", (), {"id": None, "success": False})())
+            return logs, True
+
+        if publisher_id is None:
+            log = await PostbackForwarder.forward_to_publisher(
+                conversion=conversion,
+                db=self.db,
+            )
+        else:
+            log = await PostbackForwarder.forward_to_publisher(
+                conversion=conversion,
+                db=self.db,
+                target_publisher_id=publisher_id,
+            )
+        return ([log] if log is not None else []), False
 
     async def resend_conversion(
         self,
@@ -46,21 +100,29 @@ class ResendNotificationCommand:
         await assert_conversion_resend_access(self.db, current_user, conversion)
 
         try:
-            forward_log = await PostbackForwarder.forward_to_publisher(
-                conversion=conversion,
-                db=self.db,
-            )
-            if forward_log is None:
+            forward_logs, has_cps_decisions = await self._forward_conversion_targets(conversion)
+            if not forward_logs and not has_cps_decisions:
                 raise_api_exception(
                     ErrorCode.OPERATION_FAILED,
                     detail="未找到可用渠道或有效的 Postback 配置，未执行补发",
                 )
-            logger.info("用户 %s 补发转化通知: conversion_id=%s", current_user.id, conversion_id)
+            if not forward_logs:
+                return {
+                    "message": "该事件已命中 CPS 扣量规则，无需向下游补发",
+                    "conversion_id": conversion_id,
+                    "success": True,
+                    "forward_log_ids": [],
+                    "target_count": 0,
+                }
+            success = all(bool(item.success) for item in forward_logs)
+            logger.info("用户 %s 补发转化通知: conversion_id=%s targets=%s", current_user.id, conversion_id, len(forward_logs))
             return {
-                "message": "通知已补发" if forward_log.success else "下游未确认成功，已记录失败结果",
+                "message": "通知已补发" if success else "部分下游未确认成功，已记录失败结果",
                 "conversion_id": conversion_id,
-                "success": bool(forward_log.success),
-                "forward_log_id": forward_log.id,
+                "success": success,
+                "forward_log_id": forward_logs[0].id,
+                "forward_log_ids": [item.id for item in forward_logs],
+                "target_count": len(forward_logs),
             }
         except HTTPException:
             raise
@@ -113,15 +175,23 @@ class ResendNotificationCommand:
                     detail=f"转化记录ID {forward_log.conversion_id} 不存在",
                 )
 
-            new_forward_log = await PostbackForwarder.forward_to_publisher(
-                conversion=conversion,
-                db=self.db,
+            forward_logs, has_cps_decisions = await self._forward_conversion_targets(
+                conversion, publisher_id=getattr(forward_log, "publisher_id", None)
             )
-            if new_forward_log is None:
+            if not forward_logs and not has_cps_decisions:
                 raise_api_exception(
                     ErrorCode.OPERATION_FAILED,
                     detail="未找到可用渠道或有效的 Postback 配置，未执行补发",
                 )
+            if not forward_logs:
+                return {
+                    "message": "该目标已命中 CPS 扣量规则，未执行补发",
+                    "forward_log_id": forward_log_id,
+                    "conversion_id": forward_log.conversion_id,
+                    "success": True,
+                    "new_forward_log_id": None,
+                }
+            new_forward_log = forward_logs[0]
             logger.info(
                 "用户 %s 基于转发日志补发通知: forward_log_id=%s, conversion_id=%s",
                 current_user.id,
@@ -231,29 +301,32 @@ class ResendNotificationCommand:
                     failed_count += 1
                     continue
 
-                forward_log = await PostbackForwarder.forward_to_publisher(
-                    conversion=conversion,
-                    db=self.db,
-                )
-                if forward_log is None:
+                forward_logs, has_cps_decisions = await self._forward_conversion_targets(conversion)
+                if not forward_logs and has_cps_decisions:
+                    success_count += 1
+                    continue
+                if not forward_logs:
                     failed_items.append({
                         "conversion_id": conversion_id,
                         "error": "未找到可用渠道或有效的 Postback 配置，未执行补发",
                     })
                     failed_count += 1
                     continue
-                if not forward_log.success:
+                failed_logs = [item for item in forward_logs if not item.success]
+                if failed_logs:
                     failed_items.append({
                         "conversion_id": conversion_id,
-                        "error": "下游未确认成功，已记录失败结果",
-                        "forward_log_id": forward_log.id,
+                        "error": "一个或多个下游未确认成功",
+                        "forward_log_id": next((item.id for item in failed_logs if item.id is not None), None),
+                        "forward_log_ids": [item.id for item in failed_logs if item.id is not None],
                     })
                     failed_count += 1
                     continue
                 logger.info(
-                    "用户 %s 批量补发转化通知: conversion_id=%s",
+                    "用户 %s 批量补发转化通知: conversion_id=%s targets=%s",
                     current_user.id,
                     conversion_id,
+                    len(forward_logs),
                 )
                 success_count += 1
             except Exception as e:

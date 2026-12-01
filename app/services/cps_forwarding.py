@@ -1,0 +1,186 @@
+"""CPS 下游决策与首次入队服务。所有决策在转化事务中持久化。"""
+import hashlib
+import json
+from decimal import Decimal, ROUND_HALF_UP
+
+from sqlalchemy import select
+from app.models.models import CPSBindingConfig, CPSForwardDecision, PostbackForwardQueue, Publisher
+from app.core.utils import get_app_now_naive
+
+
+_AMOUNT_QUANTUM = Decimal("0.000001")
+_HASH_SPACE = 1 << 64
+_ZERO_DECIMAL_CURRENCIES = frozenset({
+    "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW",
+    "PYG", "RWF", "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF",
+})
+_THREE_DECIMAL_CURRENCIES = frozenset({"BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"})
+_FOUR_DECIMAL_CURRENCIES = frozenset({"CLF", "UYW"})
+
+
+def _event_publisher_identity(conversion, advertiser_id: int, publisher_id: int) -> tuple[str, str, str, int, int]:
+    return (
+        str(conversion.platform or ""),
+        str(conversion.conversion_id or ""),
+        str(conversion.event_name or ""),
+        int(advertiser_id),
+        int(publisher_id),
+    )
+
+
+def _idempotency_key(identity: tuple[str, str, str, int, int]) -> str:
+    payload = "\x1f".join(str(value) for value in identity).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _volume_deducted(identity: tuple[str, str, str, int, int], ratio: Decimal) -> bool:
+    if ratio <= 0:
+        return False
+    if ratio >= 1:
+        return True
+    digest = hashlib.sha256("\x1f".join(str(value) for value in identity).encode("utf-8")).digest()
+    bucket = int.from_bytes(digest[:8], "big")
+    threshold = int(ratio * _HASH_SPACE)
+    return bucket < threshold
+
+
+def _currency_quantum(currency: str) -> Decimal:
+    code = str(currency or "USD").upper()
+    if code in _ZERO_DECIMAL_CURRENCIES:
+        precision = 0
+    elif code in _THREE_DECIMAL_CURRENCIES:
+        precision = 3
+    elif code in _FOUR_DECIMAL_CURRENCIES:
+        precision = 4
+    else:
+        precision = 2
+    return Decimal("1").scaleb(-precision)
+
+
+def _amount_snapshot(
+    original_amount: Decimal,
+    enabled: bool,
+    ratio: Decimal,
+    currency: str = "USD",
+) -> tuple[Decimal, Decimal]:
+    original = original_amount.quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP)
+    if not enabled or ratio <= 0:
+        return Decimal("0.000000"), original
+    final_amount = (original * (Decimal("1") - ratio)).quantize(
+        _currency_quantum(currency), rounding=ROUND_HALF_UP
+    )
+    deducted = (original - final_amount).quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP)
+    return deducted, final_amount.quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP)
+
+
+async def enqueue_cps_forward_targets(db, conversion, click_association) -> int | None:
+    """返回 None 表示该广告主没有任何 CPS 配置，应走旧版单 Publisher 路径。"""
+    advertiser_id = getattr(conversion, "advertiser_id", None) or (click_association or {}).get("advertiser_id")
+    if not advertiser_id:
+        return None
+
+    configs = (await db.execute(
+        select(CPSBindingConfig)
+        .where(CPSBindingConfig.advertiser_id == advertiser_id)
+        .order_by(CPSBindingConfig.publisher_id.asc())
+    )).scalars().all()
+    if not configs:
+        return None
+
+    queued = 0
+    for config in configs:
+        if not config.is_active:
+            continue
+        publisher_id = int(config.publisher_id)
+        identity = _event_publisher_identity(conversion, int(advertiser_id), publisher_id)
+        key = _idempotency_key(identity)
+        existing = (await db.execute(
+            select(CPSForwardDecision)
+            .where(CPSForwardDecision.idempotency_key == key)
+            .with_for_update()
+        )).scalars().first()
+
+        if existing is None:
+            original_amount = Decimal(str(conversion.payout or 0))
+            configured_volume_ratio = Decimal(str(config.volume_deduction_ratio or 0))
+            configured_amount_ratio = Decimal(str(config.amount_deduction_ratio or 0))
+            volume_ratio = configured_volume_ratio if config.enable_volume_deduction else Decimal("0")
+            amount_ratio = configured_amount_ratio if config.enable_amount_deduction else Decimal("0")
+            is_volume_deducted = _volume_deducted(identity, volume_ratio)
+            currency = str(getattr(conversion, "currency", None) or "USD").upper()
+            deducted_amount, final_amount = _amount_snapshot(
+                original_amount, bool(config.enable_amount_deduction), amount_ratio, currency
+            )
+            publisher = await db.get(Publisher, publisher_id)
+            can_forward = bool(publisher and publisher.is_active and publisher.postback_url)
+            snapshot = {
+                "binding_config_id": config.id,
+                "advertiser_id": int(advertiser_id),
+                "publisher_id": publisher_id,
+                "is_active": bool(config.is_active),
+                "enable_volume_deduction": bool(config.enable_volume_deduction),
+                "volume_deduction_ratio": str(configured_volume_ratio),
+                "effective_volume_deduction_ratio": str(volume_ratio),
+                "volume_deduction_strategy": config.volume_deduction_strategy,
+                "enable_amount_deduction": bool(config.enable_amount_deduction),
+                "amount_deduction_ratio": str(configured_amount_ratio),
+                "effective_amount_deduction_ratio": str(amount_ratio),
+                "amount_basis": "post_cpl_conversion_payout",
+            }
+            existing = CPSForwardDecision(
+                platform=identity[0],
+                conversion_id=identity[1],
+                event_name=identity[2],
+                advertiser_id=int(advertiser_id),
+                publisher_id=publisher_id,
+                binding_config_id=config.id,
+                idempotency_key=key,
+                decision="volume_deducted" if is_volume_deducted else "forward",
+                forward_status="skipped" if is_volume_deducted or not can_forward else "pending",
+                original_amount=original_amount.quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP),
+                deducted_amount=deducted_amount,
+                final_amount=final_amount,
+                currency=currency,
+                volume_deduction_ratio=volume_ratio,
+                amount_deduction_ratio=amount_ratio,
+                rule_snapshot=json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+            )
+            db.add(existing)
+            await db.flush()
+
+        if existing.decision != "forward" or existing.forward_status == "skipped":
+            continue
+
+        queue_exists = (await db.execute(
+            select(PostbackForwardQueue.id).where(
+                PostbackForwardQueue.conversion_id == conversion.id,
+                PostbackForwardQueue.publisher_id == publisher_id,
+                PostbackForwardQueue.cps_decision_id == existing.id,
+            ).limit(1)
+        )).scalar_one_or_none()
+        if queue_exists:
+            continue
+
+        publisher = await db.get(Publisher, publisher_id)
+        if not publisher or not publisher.is_active or not publisher.postback_url:
+            existing.forward_status = "skipped"
+            existing.updated_at = get_app_now_naive()
+            continue
+
+        db.add(PostbackForwardQueue(
+            conversion_id=conversion.id,
+            product_id=None,
+            publisher_id=publisher_id,
+            cps_decision_id=existing.id,
+            downstream_url="[RECONSTRUCTED_AT_RETRY]",
+            request_method=publisher.postback_method or "GET",
+            request_params=None,
+            request_data=None,
+            retry_count=0,
+            next_retry_time=get_app_now_naive(),
+        ))
+        queued += 1
+
+    if queued:
+        await db.flush()
+    return queued

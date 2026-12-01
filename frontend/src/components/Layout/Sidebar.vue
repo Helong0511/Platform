@@ -56,6 +56,19 @@
       <span>Postback IP白名单</span>
     </el-menu-item>
 
+    <el-sub-menu v-if="isAdmin" index="/app/admin/cps">
+      <template #title>
+        <el-icon><Connection /></el-icon>
+        <span>CPS中转管理</span>
+      </template>
+      <el-menu-item index="/app/admin/cps-bindings">
+        <span>上下游绑定与扣量配置</span>
+      </el-menu-item>
+      <el-menu-item index="/app/admin/cps-monitoring">
+        <span>扣量统计与转发明细</span>
+      </el-menu-item>
+    </el-sub-menu>
+
     <el-sub-menu v-if="isAdmin" index="/app/admin/cpl">
       <template #title>
         <el-icon><Box /></el-icon>
@@ -217,9 +230,12 @@ defineProps({
 const SUBMENU_GROUP_INDEXES = new Set([
   '/app/ad-data',
   '/app/admin/cpl',
+  '/app/admin/cps',
   '/app/admin/system-services',
   'submenu-monitoring'
 ]);
+
+const CPS_MENU_PATHS = ['/app/admin/cps-bindings', '/app/admin/cps-monitoring'];
 
 const CPL_MENU_PATHS = [
   '/app/admin/advertisers',
@@ -334,6 +350,9 @@ const defaultOpeneds = computed(() => {
   ) {
     opened.push('/app/ad-data');
   }
+  if (CPS_MENU_PATHS.some((p) => path === p || path.startsWith(`${p}/`))) {
+    opened.push('/app/admin/cps');
+  }
   if (CPL_MENU_PATHS.some((p) => path === p || path.startsWith(`${p}/`))) {
     opened.push('/app/admin/cpl');
   }
@@ -359,6 +378,7 @@ const prefetchMenu = (path) => {
 };
 
 const SUBMENU_PREFETCH_PATHS = {
+  '/app/admin/cps': () => ['/app/admin/cps-bindings', '/app/admin/cps-monitoring'],
   '/app/ad-data': () => [
     ...dailyReportMenuItems.map((item) => item.path),
     '/app/ad-data/tb-search-data',

@@ -176,7 +176,9 @@ async def process_single_task(db: AsyncSession, task: PostbackForwardQueue, *, l
         try:
             if task.publisher_id:
                 await PostbackForwarder.forward_to_publisher(
-                    conversion, db, click_association=click_association, target_publisher_id=task.publisher_id
+                    conversion, db, click_association=click_association,
+                    target_publisher_id=task.publisher_id,
+                    cps_decision_id=getattr(task, "cps_decision_id", None),
                 )
             elif task.product_id:
                 await PostbackForwarder.forward_to_product(

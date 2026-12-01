@@ -35,6 +35,7 @@ from app.models.models import (
     PostbackForwardLog,
     PostbackConversion,
     PostbackForwardQueue,
+    CPSForwardDecision,
     User,
 )
 from app.schemas.base import ResponseBaseSchema, PaginatedResponseBaseSchema
@@ -252,6 +253,28 @@ class PostbackForwardLogService:
                     detail="关联转化记录已不存在，无法补发",
                 )
 
+            cps_decision_id = None
+            if publisher_id is not None and getattr(conversion, "platform", None) and getattr(conversion, "conversion_id", None):
+                cps_result = await db.execute(
+                    select(CPSForwardDecision)
+                    .where(
+                        CPSForwardDecision.platform == conversion.platform,
+                        CPSForwardDecision.conversion_id == conversion.conversion_id,
+                        CPSForwardDecision.event_name == (conversion.event_name or ""),
+                        CPSForwardDecision.advertiser_id == getattr(conversion, "advertiser_id", None),
+                        CPSForwardDecision.publisher_id == publisher_id,
+                    )
+                    .with_for_update()
+                )
+                cps_decision = cps_result.scalars().first()
+                if cps_decision:
+                    if cps_decision.decision == "volume_deducted":
+                        raise_api_exception(
+                            ErrorCode.CONFLICT,
+                            detail="该上游事件对目标渠道已命中 CPS 扣量，不允许人工绕过扣量补发",
+                        )
+                    cps_decision_id = cps_decision.id
+
             target_filters = [
                 PostbackForwardQueue.conversion_id == conversion.id,
                 PostbackForwardQueue.publisher_id == publisher_id
@@ -276,6 +299,7 @@ class PostbackForwardLogService:
                 conversion_id=conversion.id,
                 publisher_id=publisher_id,
                 product_id=product_id,
+                cps_decision_id=cps_decision_id,
                 # Worker 根据 conversion 和目标当前配置重建请求；
                 # 历史日志中的 URL 可能是已展开的个人信息载荷，不能复制到重试队列。
                 downstream_url=FORWARD_QUEUE_REBUILD_MARKER,

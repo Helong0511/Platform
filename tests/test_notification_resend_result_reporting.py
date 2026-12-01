@@ -129,7 +129,7 @@ async def test_forwarder_returns_persisted_log_for_attempted_request(
 
 @pytest.mark.asyncio
 async def test_single_resend_reports_failed_downstream_result(monkeypatch):
-    db = _DB([_conversion()])
+    db = _DB([_conversion(), []])
     failed_log = SimpleNamespace(id=900, success=False)
 
     async def forward(**kwargs):
@@ -149,7 +149,7 @@ async def test_single_resend_reports_failed_downstream_result(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_single_resend_does_not_report_success_when_forwarder_skips(monkeypatch):
-    db = _DB([_conversion()])
+    db = _DB([_conversion(), []])
 
     async def forward(**kwargs):
         return None
@@ -166,7 +166,7 @@ async def test_single_resend_does_not_report_success_when_forwarder_skips(monkey
 @pytest.mark.asyncio
 async def test_batch_resend_counts_only_confirmed_forward_logs_as_success(monkeypatch):
     conversions = [_conversion(1), _conversion(2), _conversion(3)]
-    db = _DB([conversions])
+    db = _DB([conversions, [], [], []])
 
     async def forward(*, conversion, db):
         if conversion.id == 1:
@@ -190,8 +190,8 @@ async def test_batch_resend_counts_only_confirmed_forward_logs_as_success(monkey
 
 @pytest.mark.asyncio
 async def test_forward_log_resend_reports_actual_downstream_failure(monkeypatch):
-    original_log = SimpleNamespace(id=55, conversion_id=101)
-    db = _DB([original_log, _conversion()])
+    original_log = SimpleNamespace(id=55, conversion_id=101, publisher_id=None)
+    db = _DB([original_log, _conversion(), []])
     failed_log = SimpleNamespace(id=903, success=False)
 
     async def forward(**kwargs):
@@ -207,3 +207,28 @@ async def test_forward_log_resend_reports_actual_downstream_failure(monkeypatch)
     assert result["success"] is False
     assert result["new_forward_log_id"] == 903
     assert result["forward_log_id"] == 55
+
+
+@pytest.mark.asyncio
+async def test_cps_manual_fanout_continues_after_one_target_raises(monkeypatch):
+    db = _DB([
+        _conversion(),
+        [
+            SimpleNamespace(id=1, publisher_id=11, decision="forward"),
+            SimpleNamespace(id=2, publisher_id=22, decision="forward"),
+        ],
+    ])
+    attempted = []
+
+    async def forward(*, conversion, db, target_publisher_id, cps_decision_id):
+        attempted.append(target_publisher_id)
+        if target_publisher_id == 11:
+            raise RuntimeError("downstream timeout")
+        return SimpleNamespace(id=222, success=True)
+
+    monkeypatch.setattr(resend_command.PostbackForwarder, "forward_to_publisher", forward)
+    result = await resend_command.ResendNotificationCommand(db).resend_conversion(101, _admin())
+
+    assert attempted == [11, 22]
+    assert result["success"] is False
+    assert result["target_count"] == 2

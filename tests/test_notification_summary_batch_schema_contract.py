@@ -28,7 +28,8 @@ def test_notification_summary_batch_migration_is_registered_and_checksum_valid()
     assert any(item.revision == revision for item in MIGRATION_MANIFEST)
     root = Path(__file__).resolve().parents[1]
     validated = validate_manifest(root)
-    assert validated[-1].revision == revision
+    assert any(item.revision == revision for item in validated)
+    assert validated[-1].revision == "20261201_cps_many_to_many_bindings"
 
 
 

@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import (
     PostbackConversion, PostbackForwardLog, PostbackForwardQueue, Publisher,
-    AdminNotificationConfig
+    AdminNotificationConfig, CPSForwardDecision
 )
 from app.core.postback.forwarding.cache_manager import CacheManager
 from app.core.postback.forwarding.url_builder import UrlBuilder
@@ -126,6 +126,7 @@ class PostbackForwarder:
         db: AsyncSession,
         click_association: Optional[Dict[str, Any]] = None,
         target_publisher_id: Optional[int] = None,
+        cps_decision_id: Optional[int] = None,
     ) -> Optional[PostbackForwardLog]:
         """
         将转化数据转发给渠道（Publisher）的 Postback URL
@@ -204,6 +205,16 @@ class PostbackForwarder:
             logger.debug("没有 Publisher ID，跳过转发")
             return None
         
+        # CPS 决策按事件和目标 Publisher 绑定；重试/手动补发必须复用已保存快照。
+        cps_decision = None
+        if cps_decision_id is not None:
+            cps_decision = await db.get(CPSForwardDecision, cps_decision_id)
+            if not cps_decision or cps_decision.publisher_id != publisher_id:
+                raise RuntimeError("CPS 转发决策不存在或目标渠道不匹配，拒绝发送")
+        if cps_decision and cps_decision.decision == "volume_deducted":
+            logger.info("CPS 扣量决策命中，禁止向该渠道发送：conversion_id=%s publisher_id=%s", conversion.id, publisher_id)
+            return None
+
         # 从缓存中获取渠道信息
         logger.info(f"获取渠道信息：publisher_id={publisher_id}")
         publisher = await CacheManager.get_cached_publisher(publisher_id, db)
@@ -234,8 +245,9 @@ class PostbackForwarder:
         # 构建转化数据字典
         conversion_data = {
             'conversion_id': conversion.conversion_id,  # 转化 ID
-            'payout': conversion.payout,  # 支付金额
-            'currency': forward_currency,  # 金额币种
+            'payout': cps_decision.final_amount if cps_decision else conversion.payout,  # CPS 只覆盖该下游的转发金额
+            'currency': cps_decision.currency if cps_decision else forward_currency,  # 金额币种
+            '_include_zero_payout': bool(cps_decision),
             'event_name': conversion.event_name,  # 事件名称
             'event_value': conversion.event_value,  # 事件值
             'ip': conversion.ip,  # IP 地址
@@ -286,7 +298,7 @@ class PostbackForwarder:
             json_data = {}
             
             # 从 conversion_data 中提取数据
-            if conversion_data.get('payout'):
+            if conversion_data.get('payout') or conversion_data.get('_include_zero_payout'):
                 json_data['payout'] = conversion_data['payout']
             json_data['currency'] = conversion_data['currency']
             if conversion_data.get('conversion_id'):
@@ -371,6 +383,11 @@ class PostbackForwarder:
         
         # 添加到数据库
         db.add(forward_log)
+        if cps_decision:
+            cps_decision.forward_status = (
+                "sent" if final_success else ("unknown" if status_code is None else "failed")
+            )
+            cps_decision.updated_at = get_app_now_naive()
         await db.flush()
         
         logger.info(
@@ -387,6 +404,7 @@ class PostbackForwarder:
                 method=method,
                 params=params,
                 json_data=json_data if method.upper() == "POST" else None,
+                cps_decision_id=cps_decision.id if cps_decision else None,
             )
         
         # ========== 第 7 步：发送通知（失败和成功时） ==========
@@ -666,6 +684,7 @@ class PostbackForwarder:
         method: str,
         params: Optional[Dict[str, Any]],
         json_data: Optional[Dict[str, Any]],
+        cps_decision_id: Optional[int] = None,
     ) -> None:
         """转发失败时写入重试队列，由定时任务指数退避重试。"""
         try:
@@ -697,6 +716,7 @@ class PostbackForwarder:
                 conversion_id=conversion.id,
                 product_id=None,
                 publisher_id=publisher_id,
+                cps_decision_id=cps_decision_id,
                 # process_single_task 不读取这些载荷，而是根据 conversion 和目标当前配置重建请求。
                 # 不在长期重试队列重复保存已展开 click_id/IP 等敏感值。
                 downstream_url=FORWARD_QUEUE_REBUILD_MARKER,

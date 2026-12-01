@@ -1,0 +1,139 @@
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from app.models.models import CPSForwardDecision, PostbackForwardQueue
+from app.services.cps_forwarding import enqueue_cps_forward_targets
+
+
+class _Result:
+    def __init__(self, value=None):
+        self.value = value
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self.value or []
+
+    def first(self):
+        return self.value
+
+    def scalar_one_or_none(self):
+        return self.value
+
+
+class _FakeSession:
+    def __init__(self, execute_results, publishers):
+        self.execute_results = list(execute_results)
+        self.publishers = publishers
+        self.added = []
+        self._next_decision_id = 100
+
+    async def execute(self, _query):
+        value = self.execute_results.pop(0)
+        if isinstance(value, Exception):
+            raise value
+        return _Result(value)
+
+    async def get(self, model, object_id):
+        if model.__name__ == "Publisher":
+            return self.publishers.get(object_id)
+        return None
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    async def flush(self):
+        for obj in self.added:
+            if isinstance(obj, CPSForwardDecision) and obj.id is None:
+                obj.id = self._next_decision_id
+                self._next_decision_id += 1
+
+
+def _config(config_id, publisher_id, *, volume=False, volume_ratio="0", amount=False, amount_ratio="0"):
+    return SimpleNamespace(
+        id=config_id,
+        advertiser_id=9,
+        publisher_id=publisher_id,
+        is_active=True,
+        enable_volume_deduction=volume,
+        volume_deduction_ratio=Decimal(volume_ratio),
+        volume_deduction_strategy="deterministic_hash",
+        enable_amount_deduction=amount,
+        amount_deduction_ratio=Decimal(amount_ratio),
+    )
+
+
+def _publisher(publisher_id):
+    return SimpleNamespace(
+        id=publisher_id, is_active=True,
+        postback_url="https://downstream.example/postback",
+        postback_method="GET",
+    )
+
+
+def _conversion():
+    return SimpleNamespace(
+        id=500, platform="network-a", conversion_id="conv-500",
+        event_name="purchase", advertiser_id=9,
+        payout=Decimal("20.000000"), currency="USD",
+    )
+
+
+@pytest.mark.asyncio
+async def test_cps_fans_out_to_each_active_publisher_with_independent_amount_snapshot():
+    configs = [
+        _config(1, 11, amount=True, amount_ratio="0.10"),
+        _config(2, 22, amount=True, amount_ratio="0.25"),
+    ]
+    db = _FakeSession(
+        [configs, None, None, None, None],
+        {11: _publisher(11), 22: _publisher(22)},
+    )
+
+    queued = await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})
+
+    decisions = [item for item in db.added if isinstance(item, CPSForwardDecision)]
+    queue_rows = [item for item in db.added if isinstance(item, PostbackForwardQueue)]
+    assert queued == 2
+    assert {item.publisher_id for item in decisions} == {11, 22}
+    assert {item.publisher_id for item in queue_rows} == {11, 22}
+    by_publisher = {item.publisher_id: item for item in decisions}
+    assert by_publisher[11].final_amount == Decimal("18.000000")
+    assert by_publisher[22].final_amount == Decimal("15.000000")
+    assert all(row.cps_decision_id is not None for row in queue_rows)
+
+
+@pytest.mark.asyncio
+async def test_cps_volume_deduction_skips_only_the_target_publisher():
+    configs = [
+        _config(1, 11, volume=True, volume_ratio="1"),
+        _config(2, 22),
+    ]
+    db = _FakeSession(
+        [configs, None, None, None, None],
+        {11: _publisher(11), 22: _publisher(22)},
+    )
+
+    queued = await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})
+
+    decisions = [item for item in db.added if isinstance(item, CPSForwardDecision)]
+    queue_rows = [item for item in db.added if isinstance(item, PostbackForwardQueue)]
+    assert queued == 1
+    assert {item.publisher_id for item in decisions if item.decision == "volume_deducted"} == {11}
+    assert {item.publisher_id for item in queue_rows} == {22}
+
+
+@pytest.mark.asyncio
+async def test_no_cps_binding_returns_legacy_fallback_signal():
+    db = _FakeSession([[]], {})
+    assert await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9}) is None
+
+
+@pytest.mark.asyncio
+async def test_cps_configuration_storage_failure_propagates_fail_closed():
+    db = _FakeSession([RuntimeError("database unavailable")], {})
+    with pytest.raises(RuntimeError):
+        await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})

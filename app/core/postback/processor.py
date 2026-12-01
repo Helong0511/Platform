@@ -54,6 +54,7 @@ from app.services.third_party_report_outbox import (
 )
 from app.core.utils import get_app_now_naive
 from app.services.cap_reservation_ledger import CapReservationLedger
+from app.services.cps_forwarding import enqueue_cps_forward_targets
 from app.services.cpl.postback_pending_ingest_service import (
     pending_postback_ingest_service,
     PendingPostbackQueueError,
@@ -407,8 +408,11 @@ class PostbackProcessor:
             should_forward_pub = bool(
                 cap_ok
                 and not pipe_ctx.skip_save_and_forward
-                and click_association
-                and click_association.get("publisher_id")
+                and (
+                    (click_association or {}).get("publisher_id")
+                    or (click_association or {}).get("advertiser_id")
+                    or conversion.advertiser_id
+                )
             )
             should_forward_prod = bool(
                 cap_ok
@@ -632,27 +636,38 @@ class PostbackProcessor:
         now = get_app_now_naive()
 
         if forward_publisher:
-            publisher_id = (click_association or {}).get("publisher_id")
-            if publisher_id:
-                result = await db.execute(
-                    select(Publisher).where(Publisher.id == publisher_id).limit(1)
-                )
-                publisher = result.scalars().first()
-                if publisher and publisher.is_active and publisher.postback_url:
-                    db.add(
-                        PostbackForwardQueue(
-                            conversion_id=conversion.id,
-                            product_id=None,
-                            publisher_id=publisher_id,
-                            downstream_url=publisher.postback_url,
-                            request_method=publisher.postback_method or "GET",
-                            request_params=None,
-                            request_data=None,
-                            retry_count=0,
-                            next_retry_time=now,
-                        )
+            # 有 CPS 配置时由配对规则完成逐 Publisher 决策与扇出；
+            # 返回 None 才代表该广告主没有 CPS 配置，继续兼容旧单渠道转发。
+            cps_queued = await enqueue_cps_forward_targets(
+                db=db,
+                conversion=conversion,
+                click_association=click_association,
+            )
+            if cps_queued is not None:
+                queued += cps_queued
+            else:
+                publisher_id = (click_association or {}).get("publisher_id")
+                if publisher_id:
+                    result = await db.execute(
+                        select(Publisher).where(Publisher.id == publisher_id).limit(1)
                     )
-                    queued += 1
+                    publisher = result.scalars().first()
+                    if publisher and publisher.is_active and publisher.postback_url:
+                        db.add(
+                            PostbackForwardQueue(
+                                conversion_id=conversion.id,
+                                product_id=None,
+                                publisher_id=publisher_id,
+                                cps_decision_id=None,
+                                downstream_url=publisher.postback_url,
+                                request_method=publisher.postback_method or "GET",
+                                request_params=None,
+                                request_data=None,
+                                retry_count=0,
+                                next_retry_time=now,
+                            )
+                        )
+                        queued += 1
 
         if forward_product and conversion.product_id:
             result = await db.execute(

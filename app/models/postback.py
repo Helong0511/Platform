@@ -185,6 +185,7 @@ class PostbackForwardQueue(Base):
     conversion_id = Column(Integer, ForeignKey("postback_conversions.id", ondelete="CASCADE"), nullable=False, index=True, comment='关联的转化记录ID')
     product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=True, index=True, comment='产品ID（产品级转发时使用）')
     publisher_id = Column(Integer, ForeignKey("publishers.id", ondelete="SET NULL"), nullable=True, index=True, comment='渠道ID（渠道级转发时使用）')
+    cps_decision_id = Column(BigInteger, nullable=True, comment="对应的 CPS 下游决策 ID；重试必须复用该决策")
     downstream_url = Column(String(500), nullable=False, comment='下游URL')
     request_method = Column(String(10), nullable=False, comment='请求方式：GET 或 POST')
     request_data = Column(Text, nullable=True, comment='请求数据（JSON格式，用于POST请求）')
@@ -208,6 +209,7 @@ class PostbackForwardQueue(Base):
         Index("idx_forward_queue_time", "next_retry_time"),
         Index("idx_forward_queue_conversion", "conversion_id"),
         Index("idx_forward_queue_publisher", "publisher_id"),
+        Index("idx_forward_queue_cps_decision", "cps_decision_id"),
     )
 
 class ClientNotificationConfig(Base):

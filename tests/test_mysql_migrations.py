@@ -2869,3 +2869,68 @@ def test_notification_summary_batch_migration_is_idempotent_and_creates_required
         with connection.cursor() as cursor:
             cursor.execute("DROP TABLE IF EXISTS notification_summary_batches")
         connection.close()
+
+
+def test_cps_many_to_many_migration_preserves_pair_and_event_target_isolation():
+    """CPS migration 在隔离 MySQL 上验证 M:N 配对、逐 Publisher 幂等和队列关联列。"""
+    connection = _connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS cps_forward_decisions")
+            cursor.execute("DROP TABLE IF EXISTS cps_binding_configs")
+            cursor.execute("DROP TABLE IF EXISTS postback_forward_queue")
+            cursor.execute("DROP TABLE IF EXISTS advertisers")
+            cursor.execute("DROP TABLE IF EXISTS publishers")
+            cursor.execute(
+                "CREATE TABLE advertisers (id INT NOT NULL PRIMARY KEY) ENGINE=InnoDB"
+            )
+            cursor.execute(
+                "CREATE TABLE publishers (id INT NOT NULL PRIMARY KEY) ENGINE=InnoDB"
+            )
+            cursor.execute(
+                "CREATE TABLE postback_forward_queue (id BIGINT NOT NULL PRIMARY KEY) ENGINE=InnoDB"
+            )
+            cursor.execute("INSERT INTO advertisers (id) VALUES (1), (2)")
+            cursor.execute("INSERT INTO publishers (id) VALUES (11), (22)")
+
+            _run_sql_file(cursor, "sql/migrations/20261201_cps_many_to_many_bindings.sql")
+
+            cursor.execute(
+                "INSERT INTO cps_binding_configs "
+                "(advertiser_id, publisher_id, created_at, updated_at) "
+                "VALUES (1, 11, NOW(6), NOW(6)), (1, 22, NOW(6), NOW(6)), "
+                "(2, 11, NOW(6), NOW(6))"
+            )
+            cursor.execute("SELECT COUNT(*) FROM cps_binding_configs")
+            assert cursor.fetchone()[0] == 3
+
+            decision_sql = (
+                "INSERT INTO cps_forward_decisions "
+                "(platform, conversion_id, event_name, advertiser_id, publisher_id, "
+                "idempotency_key, decision, forward_status, original_amount, deducted_amount, "
+                "final_amount, currency, rule_snapshot) "
+                "VALUES (%s, %s, %s, %s, %s, %s, 'forward', 'pending', 10.000000, "
+                "1.000000, 9.000000, 'USD', '{}')"
+            )
+            cursor.execute(decision_sql, ("net", "conv-1", "purchase", 1, 11, "a" * 64))
+            cursor.execute(decision_sql, ("net", "conv-1", "purchase", 1, 22, "b" * 64))
+            # 同一事件标识来自不同上游广告主时，仍可独立投递到同一 Publisher。
+            cursor.execute(decision_sql, ("net", "conv-1", "purchase", 2, 11, "d" * 64))
+            with pytest.raises(pymysql.err.IntegrityError) as duplicate:
+                cursor.execute(
+                    decision_sql, ("net", "conv-1", "purchase", 1, 11, "c" * 64)
+                )
+            assert duplicate.value.args[0] == 1062
+
+            cursor.execute(
+                "SHOW COLUMNS FROM postback_forward_queue LIKE 'cps_decision_id'"
+            )
+            assert cursor.fetchone() is not None
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS cps_forward_decisions")
+            cursor.execute("DROP TABLE IF EXISTS cps_binding_configs")
+            cursor.execute("DROP TABLE IF EXISTS postback_forward_queue")
+            cursor.execute("DROP TABLE IF EXISTS advertisers")
+            cursor.execute("DROP TABLE IF EXISTS publishers")
+        connection.close()

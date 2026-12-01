@@ -1,0 +1,30 @@
+/** CPS 中转管理 API；与 CPL 扣减 API 完全分离。 */
+import { request } from '@/utils/api';
+import { withCsrfMutate } from '@/utils/csrfMutate';
+
+export function getCpsBindings(params = {}) {
+  return request({ url: '/api/v1/cps/bindings', method: 'get', params });
+}
+export function getCpsBindingOptions() {
+  return request({ url: '/api/v1/cps/options', method: 'get' }, { returnDataOnly: true });
+}
+export function createCpsBinding(data) {
+  return withCsrfMutate(() => request({ url: '/api/v1/cps/bindings', method: 'post', data }, { returnDataOnly: true }));
+}
+export function updateCpsBinding(id, data) {
+  return withCsrfMutate(() => request({ url: '/api/v1/cps/bindings/' + id, method: 'put', data }, { returnDataOnly: true }));
+}
+export function deleteCpsBinding(id) {
+  return withCsrfMutate(() => request({ url: '/api/v1/cps/bindings/' + id, method: 'delete' }, { returnDataOnly: true }));
+}
+
+
+export function getCpsDecisions(params = {}) {
+  return request({ url: '/api/v1/cps/decisions', method: 'get', params });
+}
+export function getCpsStats(params = {}) {
+  return request({ url: '/api/v1/cps/stats', method: 'get', params });
+}
+export function getCpsForwardLogs(params = {}) {
+  return request({ url: '/api/v1/cps/forward-logs', method: 'get', params });
+}
