@@ -32,7 +32,14 @@ return envelope
 """
 
 _ACK_LUA = """
-return redis.call('ZREM', KEYS[1], ARGV[1])
+local removed = redis.call('ZREM', KEYS[2], ARGV[1])
+if removed == 1
+    and redis.call('LLEN', KEYS[1]) == 0
+    and redis.call('ZCARD', KEYS[2]) == 0 then
+    -- 入队、领取和 ACK 都在 Redis 内串行执行；确认完全空闲后才删除序号。
+    redis.call('DEL', KEYS[3])
+end
+return removed
 """
 
 _EXTEND_LEASE_LUA = """
@@ -52,16 +59,20 @@ return 1
 
 _DEAD_LETTER_LUA = """
 -- 已迁移/已过期的旧 claim 应保持幂等，即使死信队列当前已满也返回未迁移。
-if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then
+if not redis.call('ZSCORE', KEYS[2], ARGV[1]) then
     return 0
 end
 -- 死信达到上限时必须保留 processing 项，绝不能通过 LTRIM 静默丢弃旧死信。
-if redis.call('LLEN', KEYS[2]) >= tonumber(ARGV[4]) then
+if redis.call('LLEN', KEYS[3]) >= tonumber(ARGV[4]) then
     return -1
 end
-local removed = redis.call('ZREM', KEYS[1], ARGV[1])
+local removed = redis.call('ZREM', KEYS[2], ARGV[1])
 if removed == 0 then
     return 0
+end
+-- 仅当主队列和 processing 都为空时清理序号；死信队列不参与领取序号生命周期。
+if redis.call('LLEN', KEYS[1]) == 0 and redis.call('ZCARD', KEYS[2]) == 0 then
+    redis.call('DEL', KEYS[4])
 end
 local now_ms
 if ARGV[3] and ARGV[3] ~= '' then
@@ -163,7 +174,12 @@ async def claim_notification(
 async def acknowledge_notification(redis_client, queue_key: str, claim: ClaimedNotification) -> bool:
     """仅移除当前领取信封；旧 Worker 无法 ACK 其他领取者的信封。"""
     result = await redis_client.eval(
-        _ACK_LUA, 1, processing_key(queue_key), claim.envelope
+        _ACK_LUA,
+        3,
+        queue_key,
+        processing_key(queue_key),
+        f"{queue_key}:claim_sequence",
+        claim.envelope,
     )
     return int(result) == 1
 
@@ -206,9 +222,11 @@ async def dead_letter_notification(
     test_clock_ms = "" if now_ms is None else int(now_ms)
     result = await redis_client.eval(
         _DEAD_LETTER_LUA,
-        2,
+        4,
+        queue_key,
         processing_key(queue_key),
         dead_letter_key(queue_key),
+        f"{queue_key}:claim_sequence",
         claim.envelope,
         safe_reason,
         test_clock_ms,
