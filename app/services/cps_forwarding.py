@@ -10,6 +10,12 @@ from app.core.utils import get_app_now_naive
 
 _AMOUNT_QUANTUM = Decimal("0.000001")
 _HASH_SPACE = 1 << 64
+_ZERO_DECIMAL_CURRENCIES = frozenset({
+    "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW",
+    "PYG", "RWF", "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF",
+})
+_THREE_DECIMAL_CURRENCIES = frozenset({"BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"})
+_FOUR_DECIMAL_CURRENCIES = frozenset({"CLF", "UYW"})
 
 
 def _event_publisher_identity(conversion, advertiser_id: int, publisher_id: int) -> tuple[str, str, str, int, int]:
@@ -38,11 +44,33 @@ def _volume_deducted(identity: tuple[str, str, str, int, int], ratio: Decimal) -
     return bucket < threshold
 
 
-def _amount_snapshot(original_amount: Decimal, enabled: bool, ratio: Decimal) -> tuple[Decimal, Decimal]:
+def _currency_quantum(currency: str) -> Decimal:
+    code = str(currency or "USD").upper()
+    if code in _ZERO_DECIMAL_CURRENCIES:
+        precision = 0
+    elif code in _THREE_DECIMAL_CURRENCIES:
+        precision = 3
+    elif code in _FOUR_DECIMAL_CURRENCIES:
+        precision = 4
+    else:
+        precision = 2
+    return Decimal("1").scaleb(-precision)
+
+
+def _amount_snapshot(
+    original_amount: Decimal,
+    enabled: bool,
+    ratio: Decimal,
+    currency: str = "USD",
+) -> tuple[Decimal, Decimal]:
+    original = original_amount.quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP)
     if not enabled or ratio <= 0:
-        return Decimal("0.000000"), original_amount.quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP)
-    deducted = (original_amount * ratio).quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP)
-    return deducted, (original_amount - deducted).quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP)
+        return Decimal("0.000000"), original
+    final_amount = (original * (Decimal("1") - ratio)).quantize(
+        _currency_quantum(currency), rounding=ROUND_HALF_UP
+    )
+    deducted = (original - final_amount).quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP)
+    return deducted, final_amount.quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 async def enqueue_cps_forward_targets(db, conversion, click_association) -> int | None:
@@ -74,11 +102,14 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
 
         if existing is None:
             original_amount = Decimal(str(conversion.payout or 0))
-            volume_ratio = Decimal(str(config.volume_deduction_ratio or 0)) if config.enable_volume_deduction else Decimal("0")
-            amount_ratio = Decimal(str(config.amount_deduction_ratio or 0)) if config.enable_amount_deduction else Decimal("0")
+            configured_volume_ratio = Decimal(str(config.volume_deduction_ratio or 0))
+            configured_amount_ratio = Decimal(str(config.amount_deduction_ratio or 0))
+            volume_ratio = configured_volume_ratio if config.enable_volume_deduction else Decimal("0")
+            amount_ratio = configured_amount_ratio if config.enable_amount_deduction else Decimal("0")
             is_volume_deducted = _volume_deducted(identity, volume_ratio)
+            currency = str(getattr(conversion, "currency", None) or "USD").upper()
             deducted_amount, final_amount = _amount_snapshot(
-                original_amount, bool(config.enable_amount_deduction), amount_ratio
+                original_amount, bool(config.enable_amount_deduction), amount_ratio, currency
             )
             publisher = await db.get(Publisher, publisher_id)
             can_forward = bool(publisher and publisher.is_active and publisher.postback_url)
@@ -88,10 +119,12 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 "publisher_id": publisher_id,
                 "is_active": bool(config.is_active),
                 "enable_volume_deduction": bool(config.enable_volume_deduction),
-                "volume_deduction_ratio": str(volume_ratio),
+                "volume_deduction_ratio": str(configured_volume_ratio),
+                "effective_volume_deduction_ratio": str(volume_ratio),
                 "volume_deduction_strategy": config.volume_deduction_strategy,
                 "enable_amount_deduction": bool(config.enable_amount_deduction),
-                "amount_deduction_ratio": str(amount_ratio),
+                "amount_deduction_ratio": str(configured_amount_ratio),
+                "effective_amount_deduction_ratio": str(amount_ratio),
                 "amount_basis": "post_cpl_conversion_payout",
             }
             existing = CPSForwardDecision(
@@ -107,7 +140,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 original_amount=original_amount.quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP),
                 deducted_amount=deducted_amount,
                 final_amount=final_amount,
-                currency=str(getattr(conversion, "currency", None) or "USD").upper(),
+                currency=currency,
                 volume_deduction_ratio=volume_ratio,
                 amount_deduction_ratio=amount_ratio,
                 rule_snapshot=json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
