@@ -52,7 +52,7 @@ class CPSForwardDecision(Base):
     updated_at = Column(DateTime, nullable=False, default=get_app_now_naive, onupdate=get_app_now_naive)
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_cps_forward_decision_idempotency"),
-        UniqueConstraint("platform", "conversion_id", "event_name", "publisher_id", name="uq_cps_event_publisher"),
+        UniqueConstraint("platform", "conversion_id", "event_name", "advertiser_id", "publisher_id", name="uq_cps_event_advertiser_publisher"),
         CheckConstraint("decision IN ('forward', 'volume_deducted')", name="chk_cps_decision"),
         CheckConstraint("forward_status IN ('pending', 'sent', 'failed', 'unknown', 'skipped')", name="chk_cps_forward_status"),
         Index("idx_cps_decision_advertiser_created", "advertiser_id", "created_at"),

@@ -33,6 +33,7 @@ class ResendNotificationCommand:
             CPSForwardDecision.platform == conversion.platform,
             CPSForwardDecision.conversion_id == conversion.conversion_id,
             CPSForwardDecision.event_name == (conversion.event_name or ""),
+            CPSForwardDecision.advertiser_id == getattr(conversion, "advertiser_id", None),
         )
         if publisher_id is not None:
             query = query.where(CPSForwardDecision.publisher_id == publisher_id)

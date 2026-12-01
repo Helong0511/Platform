@@ -3,7 +3,7 @@
 ## 已实现
 - 上游沿用现有 \`Advertiser\`，下游沿用现有 \`Publisher\`。
 - 独立 CPS 配对配置以 \`(advertiser_id, publisher_id)\` 为唯一键，支持完整多对多关系。
-- 新增逐事件、逐 Publisher 决策记录；事件唯一键和 SHA-256 幂等键均包含目标 Publisher。
+- 新增逐事件、逐 Publisher 决策记录；事件唯一键和 SHA-256 幂等键均包含上游 Advertiser 与目标 Publisher，防止不同上游事件编号相同造成串单。
 - 首次转发入队按广告主的有效 CPS 绑定扇出；每个下游独立扣量、扣金额和队列状态。
 - 扣量决策采用稳定事件身份哈希，重试不重新抽样；金额按 Decimal / DECIMAL(24,6) 与 ROUND_HALF_UP 计算。
 - CPS 决策 ID 写入转发队列；重试及手动补发读取原决策快照，CPS 最终金额只替换该 Publisher 的下游 payout。

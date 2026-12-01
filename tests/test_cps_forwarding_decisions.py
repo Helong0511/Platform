@@ -15,9 +15,9 @@ class Conversion:
 
 def test_cps_volume_decision_is_deterministic_and_target_scoped():
     conversion = Conversion()
-    first = _event_publisher_identity(conversion, 101)
+    first = _event_publisher_identity(conversion, 1, 101)
     same_target_retry = _event_publisher_identity(conversion, 101)
-    other_target = _event_publisher_identity(conversion, 202)
+    other_target = _event_publisher_identity(conversion, 1, 202)
     assert _volume_deducted(first, Decimal("0.37")) == _volume_deducted(
         same_target_retry, Decimal("0.37")
     )

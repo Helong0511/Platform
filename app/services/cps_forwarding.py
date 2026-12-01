@@ -12,11 +12,12 @@ _AMOUNT_QUANTUM = Decimal("0.000001")
 _HASH_SPACE = 1 << 64
 
 
-def _event_publisher_identity(conversion, publisher_id: int) -> tuple[str, str, str, int]:
+def _event_publisher_identity(conversion, advertiser_id: int, publisher_id: int) -> tuple[str, str, str, int, int]:
     return (
         str(conversion.platform or ""),
         str(conversion.conversion_id or ""),
         str(conversion.event_name or ""),
+        int(advertiser_id),
         int(publisher_id),
     )
 
@@ -63,7 +64,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
         if not config.is_active:
             continue
         publisher_id = int(config.publisher_id)
-        identity = _event_publisher_identity(conversion, publisher_id)
+        identity = _event_publisher_identity(conversion, int(advertiser_id), publisher_id)
         key = _idempotency_key(identity)
         existing = (await db.execute(
             select(CPSForwardDecision)

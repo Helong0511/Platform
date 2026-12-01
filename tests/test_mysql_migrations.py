@@ -2914,6 +2914,8 @@ def test_cps_many_to_many_migration_preserves_pair_and_event_target_isolation():
             )
             cursor.execute(decision_sql, ("net", "conv-1", "purchase", 1, 11, "a" * 64))
             cursor.execute(decision_sql, ("net", "conv-1", "purchase", 1, 22, "b" * 64))
+            # 同一事件标识来自不同上游广告主时，仍可独立投递到同一 Publisher。
+            cursor.execute(decision_sql, ("net", "conv-1", "purchase", 2, 11, "d" * 64))
             with pytest.raises(pymysql.err.IntegrityError) as duplicate:
                 cursor.execute(
                     decision_sql, ("net", "conv-1", "purchase", 1, 11, "c" * 64)

@@ -47,7 +47,7 @@ CREATE TABLE cps_forward_decisions (
     updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     CONSTRAINT uq_cps_forward_decision_idempotency UNIQUE (idempotency_key),
-    CONSTRAINT uq_cps_event_publisher UNIQUE (platform, conversion_id, event_name, publisher_id),
+    CONSTRAINT uq_cps_event_advertiser_publisher UNIQUE (platform, conversion_id, event_name, advertiser_id, publisher_id),
     CONSTRAINT fk_cps_decision_binding FOREIGN KEY (binding_config_id) REFERENCES cps_binding_configs(id) ON DELETE SET NULL,
     CONSTRAINT chk_cps_decision CHECK (decision IN ('forward', 'volume_deducted')),
     CONSTRAINT chk_cps_forward_status CHECK (forward_status IN ('pending', 'sent', 'failed', 'unknown', 'skipped')),

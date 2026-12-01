@@ -18,7 +18,7 @@ def test_cps_binding_is_unique_only_by_advertiser_publisher_pair():
 
 def test_cps_decision_identity_includes_target_publisher():
     unique_sets = _unique_column_sets(CPSForwardDecision)
-    assert ("platform", "conversion_id", "event_name", "publisher_id") in unique_sets
+    assert ("platform", "conversion_id", "event_name", "advertiser_id", "publisher_id") in unique_sets
     assert ("idempotency_key",) in unique_sets
 
 

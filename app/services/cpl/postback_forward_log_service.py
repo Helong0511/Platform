@@ -261,6 +261,7 @@ class PostbackForwardLogService:
                         CPSForwardDecision.platform == conversion.platform,
                         CPSForwardDecision.conversion_id == conversion.conversion_id,
                         CPSForwardDecision.event_name == (conversion.event_name or ""),
+                        CPSForwardDecision.advertiser_id == getattr(conversion, "advertiser_id", None),
                         CPSForwardDecision.publisher_id == publisher_id,
                     )
                     .with_for_update()
