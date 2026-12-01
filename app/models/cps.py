@@ -58,4 +58,5 @@ class CPSForwardDecision(Base):
         Index("idx_cps_decision_advertiser_created", "advertiser_id", "created_at"),
         Index("idx_cps_decision_publisher_created", "publisher_id", "created_at"),
         Index("idx_cps_decision_status_created", "forward_status", "created_at"),
+        Index("idx_cps_decision_created", "created_at"),
     )

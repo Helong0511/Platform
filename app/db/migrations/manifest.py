@@ -281,7 +281,7 @@ MIGRATION_MANIFEST: tuple[Migration, ...] = (
     Migration(
         revision="20261201_cps_many_to_many_bindings",
         path="sql/migrations/20261201_cps_many_to_many_bindings.sql",
-        sha256="a032247c3864236cfd74dd0aa1962ee2b447cc111629b7023250fbee4e6ba394",
+        sha256="8bec17679f09c3ec7c639fc6d3e675be1fdb17dc3dbe625cc31c37386a79e16a",
         depends_on=(
             "20261116_postback_forward_queue_lease_fencing",
             "20261129_postback_payout_decimal_precision",

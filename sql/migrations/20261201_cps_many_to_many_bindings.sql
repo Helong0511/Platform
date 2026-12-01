@@ -53,7 +53,8 @@ CREATE TABLE cps_forward_decisions (
     CONSTRAINT chk_cps_forward_status CHECK (forward_status IN ('pending', 'sent', 'failed', 'unknown', 'skipped')),
     KEY idx_cps_decision_advertiser_created (advertiser_id, created_at),
     KEY idx_cps_decision_publisher_created (publisher_id, created_at),
-    KEY idx_cps_decision_status_created (forward_status, created_at)
+    KEY idx_cps_decision_status_created (forward_status, created_at),
+    KEY idx_cps_decision_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- CPS 决策身份贯穿首次队列与失败重试；历史队列保持 NULL，继续旧转发行为。
