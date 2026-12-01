@@ -62,6 +62,7 @@ return 0
 _REMOVE_EMPTY_QUEUE_LUA = """
 if redis.call('LLEN', KEYS[1]) == 0
     and redis.call('ZCARD', KEYS[2]) == 0 then
+    redis.call('DEL', KEYS[4])
     redis.call('ZREM', KEYS[3], ARGV[1])
     return 1
 end
@@ -95,10 +96,11 @@ async def remove_empty_notification_queue(redis_client, queue_key: str) -> bool:
         raise ValueError("无效通知队列 key")
     result = await redis_client.eval(
         _REMOVE_EMPTY_QUEUE_LUA,
-        3,
+        4,
         queue_key,
         f"{queue_key}:processing",
         registry_key(parts[1]),
+        f"{queue_key}:claim_sequence",
         queue_key,
     )
     return int(result) == 1
