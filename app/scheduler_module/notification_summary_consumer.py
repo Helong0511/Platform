@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
