@@ -519,6 +519,7 @@ async def test_real_redis_notification_queue_capacity_is_atomic(frequency, ttl_s
         assert sum(result > 0 for result in results) == max_size
         assert sum(result == 0 for result in results) == 32 - max_size
         assert await redis.llen(queue_key) == max_size
+        assert await redis.zscore(registry_key(frequency), queue_key) is not None
         assert await redis.ttl(queue_key) > ttl_seconds - 5
         assert await redis.ttl(queue_key) <= ttl_seconds
 
