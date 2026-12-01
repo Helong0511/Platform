@@ -874,13 +874,13 @@ async def test_real_redis_notification_registry_schedules_processing_only_at_lea
     try:
         assert await redis.ping() is True
         seconds, microseconds = await redis.time()
-        due_at_ms = seconds * 1000 + microseconds // 1000 + 120
+        due_at_ms = seconds * 1000 + microseconds // 1000 + 500
         await redis.zadd(processing_key, {envelope: due_at_ms})
         assert await register_notification_queues(redis, "daily", [queue_key]) == 1
 
         # 租约尚未到期，队列不能提前进入消费者工作页。
         assert await discover_registered_notification_queues(redis, "daily") == []
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.55)
 
         # 到期后，processing-only 队列重新变为 due，消费者可执行 reclaim。
         due_queues = await discover_registered_notification_queues(redis, "daily")
