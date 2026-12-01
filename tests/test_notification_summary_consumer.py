@@ -376,14 +376,14 @@ async def test_valid_client_queue_claims_are_bounded_per_consumer_pass(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_queue_discovery_registers_entire_scan_page_then_returns_stable_page():
+async def test_queue_discovery_registers_entire_scan_page_then_returns_due_page():
     class _Redis:
         def __init__(self):
             self.registry = set()
+            self.scores = {}
             self.locked = False
             self.scan_calls = []
             self.scan_cursor = "0"
-            self.page_cursor = ""
             self.lock_token = None
         async def set(self, key, value, *, nx=False, ex=None):
             assert key == "notification_queue_registry:hourly:lock"
@@ -394,11 +394,8 @@ async def test_queue_discovery_registers_entire_scan_page_then_returns_stable_pa
             self.lock_token = value
             return True
         async def get(self, key):
-            if key.endswith(":scan_cursor"):
-                return self.scan_cursor
-            if key.endswith(":page_cursor"):
-                return self.page_cursor
-            raise AssertionError(key)
+            assert key == "notification_queue_registry:hourly:scan_cursor"
+            return self.scan_cursor
         async def scan(self, *, cursor, match, count):
             self.scan_calls.append((cursor, match, count))
             keys = [f"notification_queue:hourly:{i}" for i in range(250)]
@@ -407,21 +404,24 @@ async def test_queue_discovery_registers_entire_scan_page_then_returns_stable_pa
         async def eval(self, script, numkeys, *args):
             if "for i = 3, #ARGV" in script:
                 _registry, _maximum, _prune_batch, *queue_keys = args
-                self.registry.update(queue_keys)
+                for queue_key in queue_keys:
+                    self.registry.add(queue_key)
+                    self.scores.setdefault(queue_key, 0)
                 return len(queue_keys)
-            if "ZRANGEBYLEX" in script:
-                assert numkeys == 4
-                lock_key, scan_key, page_key, registry_key, token, scan_cursor, page_size = args
+            if "ZRANGEBYSCORE" in script:
+                assert numkeys == 3
+                lock_key, scan_key, registry_key, token, scan_cursor, page_size = args
                 assert lock_key == "notification_queue_registry:hourly:lock"
                 assert scan_key == "notification_queue_registry:hourly:scan_cursor"
-                assert page_key == "notification_queue_registry:hourly:page_cursor"
                 assert registry_key == "notification_queue_registry:hourly"
                 if not self.locked or token != self.lock_token:
                     return None
                 self.scan_cursor = scan_cursor
-                ordered = sorted(item for item in self.registry if item > self.page_cursor)
-                page = ordered[:int(page_size)]
-                self.page_cursor = page[-1] if len(page) == int(page_size) else ""
+                page = sorted(
+                    key for key in self.registry if self.scores[key] <= 0
+                )[:int(page_size)]
+                for queue_key in page:
+                    self.scores[queue_key] = 1
                 self.locked = False
                 return page
             self.locked = False
@@ -447,29 +447,26 @@ async def test_queue_discovery_skips_scan_when_another_worker_holds_cursor_lock(
 
 
 @pytest.mark.asyncio
-async def test_queue_discovery_does_not_commit_page_after_lock_lease_is_lost():
+async def test_queue_discovery_does_not_commit_due_page_after_lock_lease_is_lost():
     class _Redis:
         def __init__(self):
             self.registry = set()
             self.locked = True
-            self.page_cursor = "existing-cursor"
             self.scan_cursor = "123"
         async def set(self, *_args, **_kwargs):
             return True
-        async def get(self, key):
-            return self.scan_cursor if key.endswith(":scan_cursor") else self.page_cursor
+        async def get(self, _key):
+            return self.scan_cursor
         async def scan(self, **_kwargs):
             return 456, ["notification_queue:hourly:42"]
         async def eval(self, script, numkeys, *args):
             if "for i = 3, #ARGV" in script:
-                self.registry.update(args[3:])
                 return len(args[3:])
-            if "ZRANGEBYLEX" in script:
+            if "ZRANGEBYSCORE" in script:
                 return None
             return 0
     redis = _Redis()
     assert await consumer._discover_notification_queue_keys(redis, "hourly") == []
-    assert redis.page_cursor == "existing-cursor"
     assert redis.scan_cursor == "123"
 
 
