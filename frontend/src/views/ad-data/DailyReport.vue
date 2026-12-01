@@ -439,15 +439,14 @@ const resetFilter = async () => {
 };
 
 // 分页处理
+// 分页状态由 v-model 更新，统一由下方 watcher 触发查询，避免事件回调与 watcher 重复请求。
 const handleSizeChange = (size) => {
   pagination.value.size = size;
-  pagination.value.current = 1;  // 分页大小变化时重置到第一页
-  fetchDailyData();
+  pagination.value.current = 1;
 };
 
 const handlePageChange = (page) => {
   pagination.value.current = page;
-  fetchDailyData();
 };
 
 // 导出数据
