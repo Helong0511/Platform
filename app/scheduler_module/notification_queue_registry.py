@@ -44,17 +44,28 @@ if redis.call('GET', KEYS[1]) ~= ARGV[1] then
     return nil
 end
 redis.call('SET', KEYS[2], ARGV[2])
-local cursor = redis.call('GET', KEYS[3]) or ''
-local minimum = '-'
-if cursor ~= '' then
-    minimum = '(' .. cursor
+local redis_time = redis.call('TIME')
+local now_ms = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+local page = redis.call(
+    'ZRANGEBYSCORE', KEYS[3], '-inf', now_ms,
+    'LIMIT', 0, tonumber(ARGV[3])
+)
+for _, queue in ipairs(page) do
+    local main_length = redis.call('LLEN', queue)
+    local processing_key = queue .. ':processing'
+    local processing_count = redis.call('ZCARD', processing_key)
+    if main_length > 0 then
+        -- 有待处理消息的队列稍后重新进入队尾，避免大队列长期霸占第一页。
+        redis.call('ZADD', KEYS[3], now_ms + 1, queue)
+    elseif processing_count > 0 then
+        -- 仅剩 processing 时，下一次发现时间直接对齐最早租约截止时间。
+        local earliest = redis.call('ZRANGE', processing_key, 0, 0, 'WITHSCORES')
+        redis.call('ZADD', KEYS[3], tonumber(earliest[2]), queue)
+    else
+        redis.call('ZREM', KEYS[3], queue)
+        redis.call('DEL', queue .. ':claim_sequence')
+    end
 end
-local page = redis.call('ZRANGEBYLEX', KEYS[4], minimum, '+', 'LIMIT', 0, tonumber(ARGV[3]))
-local next_cursor = ''
-if #page == tonumber(ARGV[3]) then
-    next_cursor = page[#page]
-end
-redis.call('SET', KEYS[3], next_cursor)
 redis.call('DEL', KEYS[1])
 return page
 """
@@ -117,7 +128,6 @@ async def discover_registered_notification_queues(redis_client, frequency: str) 
     """每轮渐进回填旧队列，再从注册表稳定分页；SCAN COUNT 不是响应硬上限。"""
     registry = registry_key(frequency)
     cursor_key = f"notification_queue_registry:{frequency}:scan_cursor"
-    page_cursor_key = f"notification_queue_registry:{frequency}:page_cursor"
     lock_key = f"notification_queue_registry:{frequency}:lock"
     token = uuid.uuid4().hex
     acquired = await redis_client.set(
@@ -171,7 +181,6 @@ async def discover_registered_notification_queues(redis_client, frequency: str) 
             4,
             lock_key,
             cursor_key,
-            page_cursor_key,
             registry,
             token,
             str(int(next_scan_cursor)),
