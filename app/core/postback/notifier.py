@@ -196,7 +196,7 @@ async def _enqueue_notification_with_limit(
     ttl_seconds: int,
     max_size: int = NOTIFICATION_QUEUE_MAX_SIZE,
 ) -> int:
-    """原子入队并设置 TTL；返回新长度，容量已满时返回 0。"""
+    """原子入队、登记队列并设置 TTL；返回长度，队列满返回 0，注册表满返回 -1。"""
     result = await redis_client.eval(
         _ENQUEUE_NOTIFICATION_WITH_LIMIT_LUA,
         2,
