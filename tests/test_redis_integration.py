@@ -820,6 +820,9 @@ async def test_real_redis_notification_registry_due_paging_is_fair_and_revisits_
         await asyncio.sleep(0.01)
         wrapped = await discover_registered_notification_queues(redis, "daily")
         assert wrapped == first
+        # 清空第二、第三批旧 due 项，使下一次验证只观察新入队优先级。
+        await discover_registered_notification_queues(redis, "daily")
+        await discover_registered_notification_queues(redis, "daily")
 
         # 新消息入队会把已被推迟的成员重新设置为当前 Redis 时间，立即变为 due。
         hot_queue = first[0]
