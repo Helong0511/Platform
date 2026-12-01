@@ -254,7 +254,7 @@ class PostbackForwardLogService:
                 )
 
             cps_decision_id = None
-            if publisher_id is not None:
+            if publisher_id is not None and getattr(conversion, "platform", None) and getattr(conversion, "conversion_id", None):
                 cps_result = await db.execute(
                     select(CPSForwardDecision)
                     .where(

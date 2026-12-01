@@ -29,15 +29,18 @@ class ResendNotificationCommand:
 
     async def _forward_conversion_targets(self, conversion, publisher_id: int | None = None):
         """CPS 事件按已冻结决策逐目标补发；无 CPS 决策时保持旧行为。"""
-        query = select(CPSForwardDecision).where(
-            CPSForwardDecision.platform == conversion.platform,
-            CPSForwardDecision.conversion_id == conversion.conversion_id,
-            CPSForwardDecision.event_name == (conversion.event_name or ""),
-            CPSForwardDecision.advertiser_id == getattr(conversion, "advertiser_id", None),
-        )
-        if publisher_id is not None:
-            query = query.where(CPSForwardDecision.publisher_id == publisher_id)
-        decisions = (await self.db.execute(query.order_by(CPSForwardDecision.publisher_id))).scalars().all()
+        if getattr(conversion, "platform", None) and getattr(conversion, "conversion_id", None):
+            query = select(CPSForwardDecision).where(
+                CPSForwardDecision.platform == conversion.platform,
+                CPSForwardDecision.conversion_id == conversion.conversion_id,
+                CPSForwardDecision.event_name == (getattr(conversion, "event_name", None) or ""),
+                CPSForwardDecision.advertiser_id == getattr(conversion, "advertiser_id", None),
+            )
+            if publisher_id is not None:
+                query = query.where(CPSForwardDecision.publisher_id == publisher_id)
+            decisions = (await self.db.execute(query.order_by(CPSForwardDecision.publisher_id))).scalars().all()
+        else:
+            decisions = []
         decisions = decisions or []
         if decisions:
             logs = []
@@ -314,7 +317,8 @@ class ResendNotificationCommand:
                     failed_items.append({
                         "conversion_id": conversion_id,
                         "error": "一个或多个下游未确认成功",
-                        "forward_log_ids": [item.id for item in failed_logs],
+                        "forward_log_id": next((item.id for item in failed_logs if item.id is not None), None),
+                        "forward_log_ids": [item.id for item in failed_logs if item.id is not None],
                     })
                     failed_count += 1
                     continue

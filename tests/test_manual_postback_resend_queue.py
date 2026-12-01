@@ -59,7 +59,7 @@ async def test_manual_resend_enqueues_exact_target_without_copying_pii(monkeypat
         ),
         request_method="POST",
     )
-    conversion = SimpleNamespace(id=22)
+    conversion = SimpleNamespace(id=22, platform="network-a", conversion_id="conv-22", event_name="purchase", advertiser_id=9)
     db = _FakeDB([log, conversion, None, None])
     locked = []
 
@@ -175,7 +175,7 @@ async def test_manual_resend_rejects_existing_target_queue_task(monkeypatch):
     )
     conversion = SimpleNamespace(id=22)
     existing_task = SimpleNamespace(id=55)
-    db = _FakeDB([log, conversion, None, existing_task])
+    db = _FakeDB([log, conversion, existing_task])
 
     async def lock_conversion(session, conversion_id):
         return True
