@@ -16,7 +16,7 @@ class Conversion:
 def test_cps_volume_decision_is_deterministic_and_target_scoped():
     conversion = Conversion()
     first = _event_publisher_identity(conversion, 1, 101)
-    same_target_retry = _event_publisher_identity(conversion, 101)
+    same_target_retry = _event_publisher_identity(conversion, 1, 101)
     other_target = _event_publisher_identity(conversion, 1, 202)
     other_advertiser_same_target = _event_publisher_identity(conversion, 2, 101)
     assert first != other_advertiser_same_target
@@ -47,8 +47,6 @@ def test_cps_amount_uses_currency_minor_unit_precision():
     _, kwd_final = _amount_snapshot(Decimal("1.234567"), True, Decimal("0.10"), "KWD")
     assert jpy_final == Decimal("88.000000")
     assert kwd_final == Decimal("1.111000")
-from decimal import Decimal
-
 from app.core.postback.forwarding.url_builder import UrlBuilder
 
 
