@@ -129,7 +129,7 @@ async def test_forwarder_returns_persisted_log_for_attempted_request(
 
 @pytest.mark.asyncio
 async def test_single_resend_reports_failed_downstream_result(monkeypatch):
-    db = _DB([_conversion()])
+    db = _DB([_conversion(), []])
     failed_log = SimpleNamespace(id=900, success=False)
 
     async def forward(**kwargs):
@@ -166,7 +166,7 @@ async def test_single_resend_does_not_report_success_when_forwarder_skips(monkey
 @pytest.mark.asyncio
 async def test_batch_resend_counts_only_confirmed_forward_logs_as_success(monkeypatch):
     conversions = [_conversion(1), _conversion(2), _conversion(3)]
-    db = _DB([conversions])
+    db = _DB([conversions, [], [], []])
 
     async def forward(*, conversion, db):
         if conversion.id == 1:
@@ -190,8 +190,8 @@ async def test_batch_resend_counts_only_confirmed_forward_logs_as_success(monkey
 
 @pytest.mark.asyncio
 async def test_forward_log_resend_reports_actual_downstream_failure(monkeypatch):
-    original_log = SimpleNamespace(id=55, conversion_id=101)
-    db = _DB([original_log, _conversion()])
+    original_log = SimpleNamespace(id=55, conversion_id=101, publisher_id=None)
+    db = _DB([original_log, _conversion(), []])
     failed_log = SimpleNamespace(id=903, success=False)
 
     async def forward(**kwargs):
