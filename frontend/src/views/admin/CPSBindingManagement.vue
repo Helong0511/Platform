@@ -113,9 +113,10 @@ function unwrap(result) {
 async function load() {
   loading.value = true;
   try {
-    const result = unwrap(await getCpsBindings({ ...filters, page: page.value, page_size: pageSize.value }));
-    rows.value = result.data || [];
-    total.value = Number(result.total || 0);
+    const response = await getCpsBindings({ ...filters, page: page.value, page_size: pageSize.value });
+    const result = response?.data?.data ? response.data : response;
+    rows.value = Array.isArray(result?.data) ? result.data : (Array.isArray(result) ? result : []);
+    total.value = Number(result?.total || 0);
   } catch (error) {
     ElMessage.error(error?.message || '加载 CPS 绑定失败');
   } finally {

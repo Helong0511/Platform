@@ -3,7 +3,7 @@ import { request } from '@/utils/api';
 import { withCsrfMutate } from '@/utils/csrfMutate';
 
 export function getCpsBindings(params = {}) {
-  return request({ url: '/api/v1/cps/bindings', method: 'get', params }, { returnDataOnly: true });
+  return request({ url: '/api/v1/cps/bindings', method: 'get', params });
 }
 export function getCpsBindingOptions() {
   return request({ url: '/api/v1/cps/options', method: 'get' }, { returnDataOnly: true });
