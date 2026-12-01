@@ -211,15 +211,6 @@ class PostbackForwarder:
             cps_decision = await db.get(CPSForwardDecision, cps_decision_id)
             if not cps_decision or cps_decision.publisher_id != publisher_id:
                 raise RuntimeError("CPS 转发决策不存在或目标渠道不匹配，拒绝发送")
-        else:
-            cps_decision = (await db.execute(
-                select(CPSForwardDecision).where(
-                    CPSForwardDecision.platform == conversion.platform,
-                    CPSForwardDecision.conversion_id == conversion.conversion_id,
-                    CPSForwardDecision.event_name == (conversion.event_name or ""),
-                    CPSForwardDecision.publisher_id == publisher_id,
-                ).limit(1)
-            )).scalars().first()
         if cps_decision and cps_decision.decision == "volume_deducted":
             logger.info("CPS 扣量决策命中，禁止向该渠道发送：conversion_id=%s publisher_id=%s", conversion.id, publisher_id)
             return None
@@ -256,6 +247,7 @@ class PostbackForwarder:
             'conversion_id': conversion.conversion_id,  # 转化 ID
             'payout': cps_decision.final_amount if cps_decision else conversion.payout,  # CPS 只覆盖该下游的转发金额
             'currency': cps_decision.currency if cps_decision else forward_currency,  # 金额币种
+            '_include_zero_payout': bool(cps_decision),
             'event_name': conversion.event_name,  # 事件名称
             'event_value': conversion.event_value,  # 事件值
             'ip': conversion.ip,  # IP 地址
@@ -306,7 +298,7 @@ class PostbackForwarder:
             json_data = {}
             
             # 从 conversion_data 中提取数据
-            if conversion_data.get('payout') is not None:
+            if conversion_data.get('payout') or conversion_data.get('_include_zero_payout'):
                 json_data['payout'] = conversion_data['payout']
             json_data['currency'] = conversion_data['currency']
             if conversion_data.get('conversion_id'):

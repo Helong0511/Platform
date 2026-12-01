@@ -46,7 +46,7 @@ from app.core.postback.forwarding.url_builder import UrlBuilder
 def test_zero_cps_payout_is_forwarded_as_explicit_zero():
     _url, params = UrlBuilder.build_postback_url(
         "https://downstream.example/postback",
-        {"conversion_id": "conv-zero", "payout": Decimal("0.000000"), "currency": "USD"},
+        {"conversion_id": "conv-zero", "payout": Decimal("0.000000"), "currency": "USD", "_include_zero_payout": True},
         None,
     )
     assert params["payout"] == "0.000000"
