@@ -809,7 +809,9 @@ async def test_real_redis_notification_registry_due_paging_is_fair_and_revisits_
             await redis.lpush(queue_key, "pending")
 
         first = await discover_registered_notification_queues(redis, "daily")
+        await asyncio.sleep(0.01)
         second = await discover_registered_notification_queues(redis, "daily")
+        await asyncio.sleep(0.01)
         third = await discover_registered_notification_queues(redis, "daily")
         assert len(first) == 100
         assert len(second) == 100
