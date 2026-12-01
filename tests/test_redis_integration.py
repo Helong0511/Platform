@@ -859,3 +859,34 @@ async def test_real_redis_notification_registry_prunes_only_empty_entries_and_fa
         await redis.delete(first, second, third)
         await redis.zrem(registry, first, second, third)
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_real_redis_notification_registry_schedules_processing_only_at_lease_expiry():
+    """processing-only 队列不会被过早轮询，并会在 Redis 租约到期时重新 due。"""
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    queue_key = f"notification_queue:daily:lease-due-{uuid.uuid4().hex}"
+    processing_key = f"{queue_key}:processing"
+    registry = registry_key("daily")
+    envelope = json.dumps(
+        {"id": "lease-due", "payload": '{"id":"pending"}', "sequence": 1}
+    )
+    try:
+        assert await redis.ping() is True
+        seconds, microseconds = await redis.time()
+        due_at_ms = seconds * 1000 + microseconds // 1000 + 120
+        await redis.zadd(processing_key, {envelope: due_at_ms})
+        assert await register_notification_queues(redis, "daily", [queue_key]) == 1
+
+        # 租约尚未到期，队列不能提前进入消费者工作页。
+        assert await discover_registered_notification_queues(redis, "daily") == []
+        await asyncio.sleep(0.15)
+
+        # 到期后，processing-only 队列重新变为 due，消费者可执行 reclaim。
+        due_queues = await discover_registered_notification_queues(redis, "daily")
+        assert queue_key in due_queues
+        assert await redis.zscore(registry, queue_key) <= due_at_ms
+    finally:
+        await redis.delete(queue_key, processing_key, f"{queue_key}:claim_sequence")
+        await redis.zrem(registry, queue_key)
+        await redis.aclose()
