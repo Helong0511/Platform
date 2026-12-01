@@ -149,7 +149,7 @@ async def test_single_resend_reports_failed_downstream_result(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_single_resend_does_not_report_success_when_forwarder_skips(monkeypatch):
-    db = _DB([_conversion()])
+    db = _DB([_conversion(), []])
 
     async def forward(**kwargs):
         return None
