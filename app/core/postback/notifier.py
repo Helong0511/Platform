@@ -167,7 +167,22 @@ local max_size = tonumber(ARGV[1])
 if current_length >= max_size then
     return 0
 end
+if not redis.call('ZSCORE', KEYS[2], KEYS[1]) then
+    if redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[4]) then
+        local stale = redis.call('ZRANGE', KEYS[2], 0, 499)
+        for _, candidate in ipairs(stale) do
+            if redis.call('LLEN', candidate) == 0
+                and redis.call('ZCARD', candidate .. ':processing') == 0 then
+                redis.call('ZREM', KEYS[2], candidate)
+            end
+        end
+    end
+    if redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[4]) then
+        return -1
+    end
+end
 local new_length = redis.call('LPUSH', KEYS[1], ARGV[3])
+redis.call('ZADD', KEYS[2], 0, KEYS[1])
 redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
 return new_length
 """
@@ -183,11 +198,13 @@ async def _enqueue_notification_with_limit(
     """原子入队并设置 TTL；返回新长度，容量已满时返回 0。"""
     result = await redis_client.eval(
         _ENQUEUE_NOTIFICATION_WITH_LIMIT_LUA,
-        1,
+        2,
         queue_key,
+        f"notification_queue_registry:{queue_key.split(':')[1]}",
         max_size,
         ttl_seconds,
         payload,
+        100000,
     )
     return int(result)
 
@@ -418,9 +435,9 @@ class PostbackNotifier:
                             json.dumps(notification_item, ensure_ascii=False),
                             queue_ttl_seconds,
                         )
-                        if queue_length == 0:
+                        if queue_length <= 0:
                             logger.warning(
-                                "通知队列已满（%s/%s），降级为实时发送: conversion_id=%s queue_key=%s",
+                                "通知队列已满或注册表容量达到上限（%s/%s），降级为实时发送: conversion_id=%s queue_key=%s",
                                 NOTIFICATION_QUEUE_MAX_SIZE,
                                 NOTIFICATION_QUEUE_MAX_SIZE,
                                 conversion.id,
