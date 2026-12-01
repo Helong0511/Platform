@@ -76,7 +76,7 @@ def test_outer_base58_roundtrip_preserves_leading_zero_bytes():
     from app.core.tracking.ad_tracking_codec import _outer_decode, _outer_encode
 
     samples = (
-        b"\\x00",
+        b"\x00",
         b"\\x00\\x00",
         b"\\x00\\x01",
         b"\\x00\\x00\\x01\\x02",
@@ -90,5 +90,5 @@ def test_outer_base58_roundtrip_preserves_random_nonce_leading_zero():
     from app.core.tracking.ad_tracking_codec import _outer_decode, _outer_encode
 
     # 覆盖原实现会丢失 nonce 前导零的情况。
-    raw = b"\\x00" + bytes.fromhex("1234567890abcdef") + b"payload"
+    raw = b"\x00" + bytes.fromhex("1234567890abcdef") + b"payload"
     assert _outer_decode(_outer_encode(raw)) == raw
