@@ -44,14 +44,24 @@ class ResendNotificationCommand:
             for decision in decisions:
                 if decision.decision == "volume_deducted":
                     continue
-                log = await PostbackForwarder.forward_to_publisher(
-                    conversion=conversion,
-                    db=self.db,
-                    target_publisher_id=decision.publisher_id,
-                    cps_decision_id=decision.id,
-                )
-                if log is not None:
-                    logs.append(log)
+                try:
+                    log = await PostbackForwarder.forward_to_publisher(
+                        conversion=conversion,
+                        db=self.db,
+                        target_publisher_id=decision.publisher_id,
+                        cps_decision_id=decision.id,
+                    )
+                    if log is not None:
+                        logs.append(log)
+                    else:
+                        logs.append(type("CPSForwardFailure", (), {"id": None, "success": False})())
+                except Exception as exc:
+                    logger.error(
+                        "CPS 人工补发目标失败，继续处理其他下游：publisher_id=%s error_type=%s",
+                        decision.publisher_id,
+                        type(exc).__name__,
+                    )
+                    logs.append(type("CPSForwardFailure", (), {"id": None, "success": False})())
             return logs, True
 
         if publisher_id is None:

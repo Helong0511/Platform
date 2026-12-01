@@ -207,3 +207,28 @@ async def test_forward_log_resend_reports_actual_downstream_failure(monkeypatch)
     assert result["success"] is False
     assert result["new_forward_log_id"] == 903
     assert result["forward_log_id"] == 55
+
+
+@pytest.mark.asyncio
+async def test_cps_manual_fanout_continues_after_one_target_raises(monkeypatch):
+    db = _DB([
+        _conversion(),
+        [
+            SimpleNamespace(id=1, publisher_id=11, decision="forward"),
+            SimpleNamespace(id=2, publisher_id=22, decision="forward"),
+        ],
+    ])
+    attempted = []
+
+    async def forward(*, conversion, db, target_publisher_id, cps_decision_id):
+        attempted.append(target_publisher_id)
+        if target_publisher_id == 11:
+            raise RuntimeError("downstream timeout")
+        return SimpleNamespace(id=222, success=True)
+
+    monkeypatch.setattr(resend_command.PostbackForwarder, "forward_to_publisher", forward)
+    result = await resend_command.ResendNotificationCommand(db).resend_conversion(101, _admin())
+
+    assert attempted == [11, 22]
+    assert result["success"] is False
+    assert result["target_count"] == 2
