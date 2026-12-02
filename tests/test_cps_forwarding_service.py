@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.models.models import CPSForwardDecision, PostbackForwardQueue
+from app.core.config import settings
 from app.services.cps_forwarding import (
     enqueue_cps_forward_targets,
     cps_publisher_target_fingerprint,
@@ -149,7 +150,8 @@ async def test_cps_configuration_storage_failure_propagates_fail_closed():
         await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})
 
 
-def test_cps_conversion_source_fingerprint_detects_request_source_mutation():
+def test_cps_conversion_source_fingerprint_detects_request_source_mutation(monkeypatch):
+    monkeypatch.setattr(settings, "SECRET_KEY", "test-secret-key-with-at-least-32-characters")
     original = _conversion()
     original.event_value = Decimal("5.00")
     original.ip = "192.0.2.10"
@@ -167,6 +169,16 @@ def test_cps_conversion_source_fingerprint_detects_request_source_mutation():
     changed_click.ip = "192.0.2.10"
     changed_click.click_id = "click-changed"
     assert cps_conversion_source_fingerprint(changed_click) != fingerprint
+
+
+def test_cps_conversion_source_fingerprint_is_keyed_and_fails_closed_without_key(monkeypatch):
+    original = _conversion()
+    monkeypatch.setattr(settings, "SECRET_KEY", "test-secret-key-with-at-least-32-characters")
+    first = cps_conversion_source_fingerprint(original)
+    monkeypatch.setattr(settings, "SECRET_KEY", "another-secret-key-with-at-least-32-characters")
+    assert cps_conversion_source_fingerprint(original) != first
+    monkeypatch.setattr(settings, "SECRET_KEY", "")
+    assert cps_conversion_source_fingerprint(original) == ""
 
 
 def test_cps_publisher_target_fingerprint_changes_when_delivery_configuration_changes():
