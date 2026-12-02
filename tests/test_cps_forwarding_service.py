@@ -124,6 +124,7 @@ async def test_cps_fans_out_to_each_active_publisher_with_independent_amount_sna
     assert all(len(json.loads(item.rule_snapshot)["conversion_source_fingerprint"]) == 64 for item in decisions)
     assert all(len(json.loads(item.rule_snapshot)["click_association_fingerprint"]) == 64 for item in decisions)
     assert all(json.loads(item.rule_snapshot)["publisher_target_fingerprint_version"] == 2 for item in decisions)
+    assert all(json.loads(item.rule_snapshot)["publisher_target_config_version"] == 1 for item in decisions)
     assert all(item.target_snapshot_ciphertext for item in decisions)
     assert all(item.target_snapshot_key_version == "test-v1" for item in decisions)
     assert all('"currency_source":"upstream_payload"' in item.rule_snapshot for item in decisions)
