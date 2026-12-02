@@ -23,17 +23,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import (
     PostbackConversion, PostbackForwardLog, PostbackForwardQueue, Publisher,
-    AdminNotificationConfig, CPSForwardDecision
+    AdminNotificationConfig, CPSForwardDecision, CPSForwardRetryAttempt,
+    CPSForwardRetryOutbox, CPSForwardReviewAudit,
 )
 from app.core.postback.forwarding.cache_manager import CacheManager
 from app.core.postback.forwarding.url_builder import UrlBuilder
 from app.core.postback.forwarding.placeholder_resolver import PlaceholderResolver
 from app.core.postback.forwarding.http_client import HttpClient
 from app.core.postback.forwarding.success_checker import SuccessChecker
-from app.core.utils import get_app_now_naive
+from app.core.utils import get_app_now_naive, get_app_now_sql_expression
 from app.core.third_party_currency import resolve_currency
 from app.services.telegram_notification_service import TelegramNotificationService
 from app.services.cps_target_snapshot import decrypt_target_snapshot
+from app.services.cps_retry_approval import cps_retry_attempt_matches_decision
 from app.services.cps_postback_credentials import (
     cps_postback_credential_fingerprint,
     resolve_cps_postback_auth_headers,
@@ -184,6 +186,8 @@ class PostbackForwarder:
         click_association: Optional[Dict[str, Any]] = None,
         target_publisher_id: Optional[int] = None,
         cps_decision_id: Optional[int] = None,
+        cps_retry_attempt_id: Optional[int] = None,
+        cps_retry_lease_token: Optional[str] = None,
     ) -> Optional[PostbackForwardLog]:
         """
         将转化数据转发给渠道（Publisher）的 Postback URL
@@ -279,9 +283,55 @@ class PostbackForwarder:
                 decision_advertiser_id,
             ):
                 raise RuntimeError("CPS 转发决策与当前转化/上下游配对身份不匹配，拒绝发送")
-            # 队列可能因历史数据、并发或恢复流程残留；绝不能仅凭决策 ID 再次发送。
-            # sent/failed/unknown/skipped 均不得经普通 Worker 触发 HTTP。
-            if not cps_decision_allows_delivery(cps_decision):
+            # 普通 Worker 只允许首次 forward/pending。unknown 只能通过双人审批后的独立 Outbox，
+            # 并在当前有效租约内显式传入 attempt ID + lease token 才能进入受控补发路径。
+            if cps_retry_attempt_id is not None or cps_retry_lease_token is not None:
+                if (
+                    cps_retry_attempt_id is None
+                    or cps_retry_lease_token is None
+                    or not cps_decision_requires_manual_review(cps_decision)
+                    or len(cps_retry_lease_token) != 32
+                ):
+                    raise RuntimeError("CPS 受控补发租约参数无效，拒绝发送")
+                try:
+                    int(cps_retry_lease_token, 16)
+                except ValueError as exc:
+                    raise RuntimeError("CPS 受控补发租约 token 格式无效") from exc
+
+                attempt_result = await db.execute(
+                    select(CPSForwardRetryAttempt)
+                    .where(CPSForwardRetryAttempt.id == cps_retry_attempt_id)
+                    .with_for_update()
+                )
+                retry_attempt = attempt_result.scalar_one_or_none()
+                outbox_result = await db.execute(
+                    select(CPSForwardRetryOutbox)
+                    .where(
+                        CPSForwardRetryOutbox.attempt_id == cps_retry_attempt_id,
+                        CPSForwardRetryOutbox.status == "processing",
+                        CPSForwardRetryOutbox.lease_token == cps_retry_lease_token,
+                        CPSForwardRetryOutbox.lease_expires_at > get_app_now_sql_expression(),
+                    )
+                    .with_for_update()
+                )
+                retry_outbox = outbox_result.scalar_one_or_none()
+                review_result = await db.execute(
+                    select(CPSForwardReviewAudit)
+                    .where(CPSForwardReviewAudit.decision_id == cps_decision.id)
+                    .order_by(CPSForwardReviewAudit.created_at.desc(), CPSForwardReviewAudit.id.desc())
+                    .limit(1)
+                )
+                latest_review = review_result.scalars().first()
+                if (
+                    retry_attempt is None
+                    or retry_attempt.decision_id != cps_decision.id
+                    or retry_outbox is None
+                    or not cps_retry_attempt_matches_decision(
+                        retry_attempt, cps_decision, latest_review
+                    )
+                ):
+                    raise RuntimeError("CPS 受控补发申请、最新证据或租约不匹配，拒绝发送")
+            elif not cps_decision_allows_delivery(cps_decision):
                 if cps_decision_requires_manual_review(cps_decision):
                     raise RuntimeError("CPS 下游投递结果未知，已暂停自动重发，需人工核对下游处理状态")
                 raise RuntimeError(
