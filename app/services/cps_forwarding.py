@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.models.models import CPSBindingConfig, CPSForwardDecision, PostbackForwardQueue, Publisher
 from app.core.utils import get_app_now_naive
 from app.core.config import settings
+from app.core.url.url_params_util import build_click_association_payload
 
 
 _AMOUNT_QUANTUM = Decimal("0.000001")
@@ -76,6 +77,25 @@ def cps_conversion_source_fingerprint(conversion) -> str:
         # 没有稳定的应用密钥时不生成可被低熵 PII 离线枚举的普通哈希。
         return ""
     derived_key = hmac.new(secret, b"cps-conversion-source-fingerprint:v1", hashlib.sha256).digest()
+    return hmac.new(derived_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+
+def cps_click_association_fingerprint(click_association, publisher_id: int) -> str:
+    """绑定首次决策时的点击归因上下文；PII 只进入带密钥摘要，不写入快照。"""
+    association = click_association if isinstance(click_association, dict) else {}
+    payload = build_click_association_payload(association)
+    # M:N 扇出时每个 Publisher 的实际接收目标不同，必须绑定当前目标 ID。
+    payload["publisher_id"] = int(publisher_id)
+    canonical = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+    )
+    secret = str(getattr(settings, "SECRET_KEY", "") or "").encode("utf-8")
+    if len(secret) < 32:
+        return ""
+    derived_key = hmac.new(
+        secret, b"cps-click-association-fingerprint:v1", hashlib.sha256
+    ).digest()
     return hmac.new(derived_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -227,6 +247,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 "currency_source": currency_source,
                 "publisher_target_fingerprint": cps_publisher_target_fingerprint(publisher),
                 "conversion_source_fingerprint": cps_conversion_source_fingerprint(conversion),
+                "click_association_fingerprint": cps_click_association_fingerprint(click_association, publisher_id),
             }
             existing = CPSForwardDecision(
                 platform=identity[0],
