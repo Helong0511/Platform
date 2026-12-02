@@ -33,6 +33,10 @@ from app.core.utils import get_app_now_naive
 from app.core.third_party_currency import resolve_currency
 from app.services.telegram_notification_service import TelegramNotificationService
 from app.services.cps_target_snapshot import decrypt_target_snapshot
+from app.services.cps_postback_credentials import (
+    cps_postback_credential_fingerprint,
+    resolve_cps_postback_auth_headers,
+)
 from app.services.cps_forwarding import (
     cps_decision_matches_conversion,
     cps_decision_allows_delivery,
@@ -242,6 +246,7 @@ class PostbackForwarder:
         
         # CPS 决策按事件和目标 Publisher 绑定；重试/手动补发必须复用已保存快照。
         cps_decision = None
+        cps_auth_headers = None
         if cps_decision_id is not None:
             cps_decision = await db.get(CPSForwardDecision, cps_decision_id)
             decision_advertiser_id = (
@@ -338,9 +343,18 @@ class PostbackForwarder:
                         raise ValueError("CPS encrypted target snapshot config version mismatch")
                     if target_snapshot.get("parameter_template_version") != "publisher-postback-v1":
                         raise ValueError("unsupported CPS parameter template version")
-                    # 当前模型尚无认证凭据注入器；遇到引用必须停车，禁止静默忽略认证配置。
-                    if target_snapshot.get("auth_credential_ref") or target_snapshot.get("auth_credential_version"):
-                        raise ValueError("CPS auth credential reference is not supported by this worker")
+                    auth_ref = str(target_snapshot.get("auth_credential_ref") or "")
+                    auth_version = str(target_snapshot.get("auth_credential_version") or "")
+                    expected_auth_fingerprint = str(target_snapshot.get("auth_credential_fingerprint") or "")
+                    if bool(auth_ref) != bool(auth_version):
+                        raise ValueError("CPS auth credential reference/version mismatch")
+                    if auth_ref:
+                        cps_auth_headers = resolve_cps_postback_auth_headers(auth_ref, auth_version)
+                        actual_auth_fingerprint = cps_postback_credential_fingerprint(cps_auth_headers)
+                        if not expected_auth_fingerprint or actual_auth_fingerprint != expected_auth_fingerprint:
+                            raise ValueError("CPS auth credential version fingerprint mismatch")
+                    elif expected_auth_fingerprint:
+                        raise ValueError("CPS auth credential fingerprint has no reference")
                     # 不复制/修改 SQLAlchemy ORM 实体，避免浅拷贝共享 ORM state 导致快照值污染持久化配置。
                     publisher = SimpleNamespace(
                         publisher_name=publisher.publisher_name,
@@ -496,7 +510,9 @@ class PostbackForwarder:
             url=final_url,
             method=method,
             params=request_params,
-            json_data=json_data
+            json_data=json_data,
+            headers=cps_auth_headers,
+            allow_redirects=not bool(cps_auth_headers),
         )
         
         # 详细日志：请求结果
