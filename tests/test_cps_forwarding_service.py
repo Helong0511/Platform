@@ -164,3 +164,23 @@ def test_cps_publisher_target_fingerprint_changes_when_delivery_configuration_ch
     changed_success_rule = _publisher(11)
     changed_success_rule.postback_success_check = "success:true"
     assert cps_publisher_target_fingerprint(changed_success_rule) != original_fingerprint
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["sent", "unknown", "failed", "skipped"])
+async def test_terminal_cps_decision_is_never_requeued(status):
+    existing = SimpleNamespace(
+        id=123,
+        decision="forward",
+        forward_status=status,
+        publisher_id=11,
+    )
+    db = _FakeSession(
+        [[_config(1, 11)], existing],
+        {11: _publisher(11)},
+    )
+
+    queued = await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})
+
+    assert queued == 0
+    assert db.added == []
