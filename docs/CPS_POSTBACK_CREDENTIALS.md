@@ -32,6 +32,7 @@
 - 顶层键是 Publisher 的认证凭据引用。
 - 第二层键是不可变凭据版本。
 - 每个版本只允许配置 HTTP Header，不支持把认证信息拼入 URL query。
+- 配置认证凭据的目标 URL 必须使用 HTTPS，禁止 URL userinfo（用户名/密码）；认证请求不跟随重定向。
 - Header 名称不能重复（大小写不敏感），禁止 Host、Content-Length、Cookie、Connection 等危险/逐跳 Header。
 - 同一版本的 Header 内容不得原地修改。轮换时新增版本键，保留旧版本，直到引用它的历史 CPS 决策不再需要重放/核对。
 
