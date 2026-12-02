@@ -67,6 +67,8 @@ npm run build
 
 所有数据库变更必须使用 `sql/migrations/` 中登记的增量迁移，并通过 manifest 校验。不要对已有数据库直接执行完整建库基线 `sql/platform.sql`，也不要用 ORM `create_all()` 替代生产迁移。
 
+`validate` 是离线检查，不需要数据库连接；`status` / `apply` 必须同时提供 `MIGRATION_DATABASE_URL` 和 `DATABASE_URL`，两者指向同一 MySQL 服务器与数据库，但必须使用不同的数据库账号。生产通过 systemd LoadCredential 注入；本地只在当前进程环境变量中临时设置，不要把生产 DSN 写入 `.env` 或 shell 历史。
+
 ```bash
 python -m app.db.migrations validate
 python -m app.db.migrations status
