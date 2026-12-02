@@ -2,6 +2,7 @@
 import pytest
 
 from app.services.cps_retry_outbox_worker import (
+    cps_retry_outbox_recovery_only_enabled,
     cps_retry_outbox_worker_enabled,
     process_cps_retry_outbox_batch,
 )
@@ -41,3 +42,11 @@ async def test_worker_rejects_unbounded_batch_size():
         await process_cps_retry_outbox_batch(batch_size=0)
     with pytest.raises(ValueError):
         await process_cps_retry_outbox_batch(batch_size=6)
+
+
+
+def test_recovery_only_mode_is_separately_opt_in(monkeypatch):
+    monkeypatch.delenv("CPS_CONTROLLED_RETRY_OUTBOX_RECOVERY_ONLY", raising=False)
+    assert cps_retry_outbox_recovery_only_enabled() is False
+    monkeypatch.setenv("CPS_CONTROLLED_RETRY_OUTBOX_RECOVERY_ONLY", "true")
+    assert cps_retry_outbox_recovery_only_enabled() is True
