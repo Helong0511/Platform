@@ -19,6 +19,24 @@ from app.models.models import (
 router = APIRouter(dependencies=[Depends(require_admin)])
 
 
+def _positive_id(value, field_name: str) -> int:
+    """解析 JSON ID，只接受正整数或 ASCII 数字字符串，拒绝 bool/float/截断转换。"""
+    if isinstance(value, bool):
+        raise HTTPException(status_code=422, detail=f"{field_name} 必须是正整数")
+    if isinstance(value, int):
+        identifier = value
+    elif isinstance(value, str) and value.isascii() and value.isdecimal():
+        try:
+            identifier = int(value)
+        except (ValueError, OverflowError):
+            raise HTTPException(status_code=422, detail=f"{field_name} 必须是正整数")
+    else:
+        raise HTTPException(status_code=422, detail=f"{field_name} 必须是正整数")
+    if identifier <= 0:
+        raise HTTPException(status_code=422, detail=f"{field_name} 必须是正整数")
+    return identifier
+
+
 def _ratio(value, field_name: str) -> Decimal:
     try:
         ratio = Decimal(str(value))
@@ -96,11 +114,8 @@ async def list_bindings(
 
 @router.post("/bindings")
 async def create_binding(payload: dict = Body(...), db: AsyncSession = Depends(get_db)):
-    try:
-        advertiser_id = int(payload["advertiser_id"])
-        publisher_id = int(payload["publisher_id"])
-    except (KeyError, TypeError, ValueError):
-        raise HTTPException(status_code=422, detail="advertiser_id 和 publisher_id 必须提供有效整数")
+    advertiser_id = _positive_id(payload.get("advertiser_id"), "advertiser_id")
+    publisher_id = _positive_id(payload.get("publisher_id"), "publisher_id")
     advertiser = await db.get(Advertiser, advertiser_id)
     publisher = await db.get(Publisher, publisher_id)
     if not advertiser or not publisher:
