@@ -26,6 +26,8 @@ def _ratio(value, field_name: str) -> Decimal:
         raise HTTPException(status_code=422, detail=f"{field_name} 必须是 0 到 1 之间的数字")
     if not ratio.is_finite() or ratio < 0 or ratio > 1:
         raise HTTPException(status_code=422, detail=f"{field_name} 必须是 0 到 1 之间的数字")
+    if ratio != ratio.quantize(Decimal("0.000001")):
+        raise HTTPException(status_code=422, detail=f"{field_name} 最多允许 6 位小数")
     return ratio
 
 
@@ -43,10 +45,10 @@ def _serialize(row: CPSBindingConfig) -> dict:
         "publisher_id": row.publisher_id,
         "is_active": row.is_active,
         "enable_volume_deduction": row.enable_volume_deduction,
-        "volume_deduction_ratio": float(row.volume_deduction_ratio or 0),
+        "volume_deduction_ratio": str(row.volume_deduction_ratio or 0),
         "volume_deduction_strategy": row.volume_deduction_strategy,
         "enable_amount_deduction": row.enable_amount_deduction,
-        "amount_deduction_ratio": float(row.amount_deduction_ratio or 0),
+        "amount_deduction_ratio": str(row.amount_deduction_ratio or 0),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }

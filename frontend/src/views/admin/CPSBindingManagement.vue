@@ -67,13 +67,13 @@
         <el-divider content-position="left">扣量规则</el-divider>
         <el-form-item label="启用扣量"><el-switch v-model="form.enable_volume_deduction" /></el-form-item>
         <el-form-item label="扣量比例">
-          <el-input-number v-model="form.volume_deduction_ratio" :min="0" :max="1" :step="0.01" :precision="4" />
+          <el-input-number v-model="form.volume_deduction_ratio" :min="0" :max="1" :step="0.000001" :precision="6" />
           <span class="unit">0–1（例如 0.10 = 10%）</span>
         </el-form-item>
         <el-divider content-position="left">扣金额规则</el-divider>
         <el-form-item label="启用扣金额"><el-switch v-model="form.enable_amount_deduction" /></el-form-item>
         <el-form-item label="扣金额比例">
-          <el-input-number v-model="form.amount_deduction_ratio" :min="0" :max="1" :step="0.01" :precision="4" />
+          <el-input-number v-model="form.amount_deduction_ratio" :min="0" :max="1" :step="0.000001" :precision="6" />
           <span class="unit">0–1（例如 0.15 = 15%）</span>
         </el-form-item>
       </el-form>
