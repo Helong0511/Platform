@@ -350,6 +350,7 @@ class PostbackForwarder:
                     retry_attempt is None
                     or retry_attempt.decision_id != cps_decision.id
                     or retry_outbox is None
+                    or int(retry_outbox.dispatch_count or 0) != 1
                     or not cps_retry_attempt_matches_decision(
                         retry_attempt, cps_decision, latest_review
                     )
