@@ -1,11 +1,13 @@
 """CPS 下游决策与首次入队服务。所有决策在转化事务中持久化。"""
 import hashlib
+import hmac
 import json
 from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import select
 from app.models.models import CPSBindingConfig, CPSForwardDecision, PostbackForwardQueue, Publisher
 from app.core.utils import get_app_now_naive
+from app.core.config import settings
 
 
 _AMOUNT_QUANTUM = Decimal("0.000001")
@@ -69,7 +71,12 @@ def cps_conversion_source_fingerprint(conversion) -> str:
         "publisher_id": getattr(conversion, "publisher_id", None),
     }
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    secret = str(getattr(settings, "SECRET_KEY", "") or "").encode("utf-8")
+    if len(secret) < 32:
+        # 没有稳定的应用密钥时不生成可被低熵 PII 离线枚举的普通哈希。
+        return ""
+    derived_key = hmac.new(secret, b"cps-conversion-source-fingerprint:v1", hashlib.sha256).digest()
+    return hmac.new(derived_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def cps_publisher_target_fingerprint(publisher) -> str:
