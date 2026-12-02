@@ -96,10 +96,22 @@ async def list_unknown_decisions(
     )).all()
     data = []
     for row, latest_outcome, active_attempt in rows:
+        try:
+            rule_snapshot = json.loads(row.rule_snapshot or "{}")
+        except (TypeError, ValueError):
+            rule_snapshot = {}
+        if not isinstance(rule_snapshot, dict):
+            rule_snapshot = {}
+        target_fingerprint = str(rule_snapshot.get("publisher_target_fingerprint") or "")
+        snapshot_ready = (
+            bool(row.target_snapshot_ciphertext and row.target_snapshot_key_version)
+            and len(target_fingerprint) == 64
+            and _positive_publisher_config_version(rule_snapshot) is not None
+        )
         can_request_retry = (
             row.forward_status == "unknown"
             and latest_outcome == "confirmed_not_delivered"
-            and bool(row.target_snapshot_ciphertext and row.target_snapshot_key_version)
+            and snapshot_ready
             and active_attempt is None
         )
         data.append({
