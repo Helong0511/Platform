@@ -87,10 +87,15 @@
             <el-table-column label="金额" min-width="130">
               <template #default="{ row }">{{ row.final_amount }} {{ row.currency }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="190" fixed="right">
+            <el-table-column label="最近核对" min-width="150">
+              <template #default="{ row }">{{ row.latest_review_outcome || '尚未核对' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="310" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" type="primary" @click="openReview(row)">人工核对</el-button>
-                <el-button size="small" @click="openReviewHistory(row)">历史</el-button>
+                <el-button v-if="row.can_request_retry" size="small" type="warning" @click="openRetryRequest(row)">申请受控补发</el-button>
+                <el-button size="small" @click="openRetryAttempts(row)">补发记录</el-button>
+                <el-button size="small" @click="openReviewHistory(row)">核对历史</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -131,6 +136,53 @@
         <el-button type="primary" :loading="reviewSubmitting" @click="submitReview">提交核对</el-button>
       </template>
     </el-dialog>
+    <el-dialog v-model="retryRequestDialogVisible" title="申请 CPS 受控补发" width="560px">
+      <el-alert type="warning" :closable="false" class="note"
+        title="申请不会立即发送。必须由另一位管理员审批；审批后由独立 Worker 处理，unknown 不会自动重发。" />
+      <el-form label-width="110px" class="review-form">
+        <el-form-item label="转化 ID">
+          <el-input :model-value="retryRequestDecision?.conversion_id || ''" disabled />
+        </el-form-item>
+        <el-form-item label="申请理由" required>
+          <el-input v-model="retryRequestForm.reason" type="textarea" :rows="4" maxlength="1000" show-word-limit />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="retryRequestDialogVisible = false">取消</el-button>
+        <el-button type="warning" :loading="retryRequestSubmitting" @click="submitRetryRequest">提交申请</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="retryAttemptsDialogVisible" title="CPS 受控补发申请记录" width="980px">
+      <el-table v-loading="retryAttemptsLoading" :data="retryAttempts" stripe empty-text="暂无受控补发申请">
+        <el-table-column prop="attempt_number" label="次数" width="70" />
+        <el-table-column prop="status" label="状态" width="120" />
+        <el-table-column prop="requested_by_user_id" label="申请人 ID" width="100" />
+        <el-table-column prop="approved_by_user_id" label="审批人 ID" width="100" />
+        <el-table-column prop="final_amount" label="下游金额" width="130">
+          <template #default="{ row }">{{ row.final_amount }} {{ row.currency }}</template>
+        </el-table-column>
+        <el-table-column prop="reason" label="申请理由" min-width="180" show-overflow-tooltip />
+        <el-table-column label="操作" width="230" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="row.status === 'awaiting_approval' && Number(row.requested_by_user_id) !== currentUserId"
+              size="small" type="success" @click="runRetryAttemptDecision(row, 'approve')">审批</el-button>
+            <el-button v-if="row.status === 'awaiting_approval' && Number(row.requested_by_user_id) !== currentUserId"
+              size="small" type="danger" @click="runRetryAttemptDecision(row, 'reject')">拒绝</el-button>
+            <el-tag v-if="row.status === 'awaiting_approval' && Number(row.requested_by_user_id) === currentUserId" type="warning">申请人不可自批</el-tag>
+            <el-button size="small" @click="openRetryAudits(row)">审计</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
+    <el-dialog v-model="retryAuditsDialogVisible" title="CPS 补发审计记录" width="760px">
+      <el-table v-loading="retryAuditsLoading" :data="retryAudits" stripe empty-text="暂无审计记录">
+        <el-table-column prop="created_at" label="时间" min-width="170" />
+        <el-table-column prop="actor_type" label="操作者类型" width="110" />
+        <el-table-column prop="actor_user_id" label="操作人 ID" width="100" />
+        <el-table-column prop="action" label="动作" width="110" />
+        <el-table-column prop="reason" label="理由" min-width="220" />
+      </el-table>
+    </el-dialog>
     <el-dialog v-model="historyDialogVisible" title="人工核对历史" width="680px">
       <el-table v-loading="historyLoading" :data="reviewHistory" stripe>
         <el-table-column prop="created_at" label="时间" min-width="170" />
@@ -144,10 +196,13 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus';
-import { getCpsBindingOptions, getCpsDecisions, getCpsStats, getCpsForwardLogs, getCpsUnknownDecisions, reviewCpsDecision, getCpsDecisionReviews } from '@/api/cps';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { useAuthStore } from '@/store';
+import { getCpsBindingOptions, getCpsDecisions, getCpsStats, getCpsForwardLogs, getCpsUnknownDecisions, reviewCpsDecision, getCpsDecisionReviews, createCpsRetryAttempt, getCpsRetryAttempts, approveCpsRetryAttempt, rejectCpsRetryAttempt, getCpsRetryAttemptAudits } from '@/api/cps';
 
+const authStore = useAuthStore();
+const currentUserId = computed(() => Number(authStore.userInfo?.id || 0));
 const loading = ref(false);
 const activeTab = ref('stats');
 const options = reactive({ advertisers: [], publishers: [] });
@@ -171,6 +226,18 @@ const reviewForm = reactive({ outcome: '', reason: '', evidence_reference: '' })
 const historyDialogVisible = ref(false);
 const historyLoading = ref(false);
 const reviewHistory = ref([]);
+const retryRequestDialogVisible = ref(false);
+const retryRequestSubmitting = ref(false);
+const retryRequestDecision = ref(null);
+const retryRequestForm = reactive({ request_key: '', reason: '' });
+const retryAttemptsDialogVisible = ref(false);
+const retryAttemptsLoading = ref(false);
+const retryAttempts = ref([]);
+const retryAttemptsDecision = ref(null);
+const retryAuditsDialogVisible = ref(false);
+const retryAuditsLoading = ref(false);
+const retryAudits = ref([]);
+let retryAttemptsRequestSequence = 0;
 // 防止快速切换核对记录时，旧请求覆盖当前选中的记录。
 let reviewHistoryRequestSequence = 0;
 // 为并发筛选/分页请求分配序号，避免较早的慢请求覆盖最新查询结果。
@@ -289,6 +356,103 @@ async function openReviewHistory(row) {
     if (requestSequence === reviewHistoryRequestSequence) {
       historyLoading.value = false;
     }
+  }
+}
+
+function createRetryRequestKey() {
+  return globalThis.crypto?.randomUUID?.()
+    || `retry-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+function openRetryRequest(row) {
+  retryRequestDecision.value = row;
+  retryRequestForm.request_key = createRetryRequestKey();
+  retryRequestForm.reason = '';
+  retryRequestDialogVisible.value = true;
+}
+async function submitRetryRequest() {
+  if (retryRequestSubmitting.value) return;
+  const reason = retryRequestForm.reason.trim();
+  if (!retryRequestDecision.value || reason.length < 5 || retryRequestForm.request_key.length < 16) {
+    ElMessage.warning('请填写至少 5 个字符的申请理由');
+    return;
+  }
+  retryRequestSubmitting.value = true;
+  try {
+    await createCpsRetryAttempt(retryRequestDecision.value.id, {
+      request_key: retryRequestForm.request_key,
+      reason
+    });
+    ElMessage.success('受控补发申请已提交，等待另一位管理员审批');
+    retryRequestDialogVisible.value = false;
+    await loadActiveTab();
+    await openRetryAttempts(retryRequestDecision.value);
+  } catch (error) {
+    ElMessage.error(error?.message || '提交受控补发申请失败');
+  } finally {
+    retryRequestSubmitting.value = false;
+  }
+}
+async function loadRetryAttempts() {
+  if (!retryAttemptsDecision.value) return;
+  const requestSequence = ++retryAttemptsRequestSequence;
+  retryAttemptsLoading.value = true;
+  try {
+    const result = responseBody(await getCpsRetryAttempts(retryAttemptsDecision.value.id));
+    if (requestSequence !== retryAttemptsRequestSequence) return;
+    retryAttempts.value = result?.data || [];
+  } catch (error) {
+    if (requestSequence === retryAttemptsRequestSequence) {
+      ElMessage.error(error?.message || '加载补发申请记录失败');
+    }
+  } finally {
+    if (requestSequence === retryAttemptsRequestSequence) retryAttemptsLoading.value = false;
+  }
+}
+async function openRetryAttempts(row) {
+  retryAttemptsDecision.value = row;
+  retryAttempts.value = [];
+  retryAttemptsDialogVisible.value = true;
+  await loadRetryAttempts();
+}
+async function runRetryAttemptDecision(attempt, action) {
+  if (Number(attempt.requested_by_user_id) === currentUserId.value) {
+    ElMessage.warning('申请人不能审批或拒绝自己的补发申请');
+    return;
+  }
+  try {
+    const { value } = await ElMessageBox.prompt(
+      action === 'approve' ? '请输入审批理由（至少 5 个字符）' : '请输入拒绝理由（至少 5 个字符）',
+      action === 'approve' ? '审批受控补发' : '拒绝受控补发',
+      {
+        inputType: 'textarea',
+        inputValidator: (value) => (value || '').trim().length >= 5 || '理由至少需要 5 个字符',
+        inputErrorMessage: '理由至少需要 5 个字符',
+        confirmButtonText: action === 'approve' ? '确认审批' : '确认拒绝',
+        cancelButtonText: '取消'
+      }
+    );
+    const payload = { reason: value.trim() };
+    if (action === 'approve') await approveCpsRetryAttempt(attempt.id, payload);
+    else await rejectCpsRetryAttempt(attempt.id, payload);
+    ElMessage.success(action === 'approve' ? '补发申请审批成功' : '补发申请已拒绝');
+    await loadRetryAttempts();
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error?.message || (action === 'approve' ? '审批失败' : '拒绝失败'));
+    }
+  }
+}
+async function openRetryAudits(attempt) {
+  retryAuditsDialogVisible.value = true;
+  retryAuditsLoading.value = true;
+  retryAudits.value = [];
+  try {
+    const result = responseBody(await getCpsRetryAttemptAudits(attempt.id));
+    retryAudits.value = result?.data || [];
+  } catch (error) {
+    ElMessage.error(error?.message || '加载补发审计记录失败');
+  } finally {
+    retryAuditsLoading.value = false;
   }
 }
 function reset() {
