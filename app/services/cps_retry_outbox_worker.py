@@ -82,6 +82,7 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
             select(CPSForwardRetryAttempt)
             .where(CPSForwardRetryAttempt.id == attempt_id)
             .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
         )
         if attempt is None:
             continue
@@ -220,6 +221,7 @@ async def _process_claimed_outbox(
             select(CPSForwardRetryAttempt)
             .where(CPSForwardRetryAttempt.id == attempt_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         outbox = await db.scalar(
             select(CPSForwardRetryOutbox)
