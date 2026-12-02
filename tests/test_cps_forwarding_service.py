@@ -310,7 +310,7 @@ def test_cps_worker_only_allows_forward_pending_decisions(decision, status, allo
 async def test_cps_target_fingerprint_unavailable_is_parked_before_queue_creation(monkeypatch):
     monkeypatch.setattr(settings, "SECRET_KEY", "")
     configs = [_config(1, 11)]
-    db = _FakeSession([configs], {11: _publisher(11)})
+    db = _FakeSession([configs, None], {11: _publisher(11)})
 
     queued = await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})
 
