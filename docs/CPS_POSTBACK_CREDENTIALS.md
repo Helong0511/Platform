@@ -41,8 +41,9 @@
 
 ```bash
 sudo install -d -o platform -g platform -m 0700 /etc/platform/secrets
-sudo chown platform:platform /etc/platform/secrets/cps-postback-credentials.json
-sudo chmod 0600 /etc/platform/secrets/cps-postback-credentials.json
+sudo install -o platform -g platform -m 0600 /dev/null /etc/platform/secrets/cps-postback-credentials.json
+sudoedit /etc/platform/secrets/cps-postback-credentials.json
+sudo stat -c '%a %U:%G' /etc/platform/secrets/cps-postback-credentials.json
 ```
 
 在平台 API/Worker 对应的 systemd EnvironmentFile 或服务环境中设置：
