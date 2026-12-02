@@ -433,7 +433,9 @@ try {
     await page.locator('.el-message-box:visible').getByRole('button', { name: '确认审批' }).click();
     await page.locator('.el-dialog:visible').getByText('approved', { exact: true }).waitFor({ timeout: 10000 });
     await page.locator('.el-dialog:visible').getByRole('button', { name: '审计' }).click();
-    await page.locator('.el-dialog:visible').getByText('requested', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-dialog:visible').last().getByText('requested', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-dialog:visible').last().locator('.el-dialog__headerbtn').click();
+    await page.locator('.el-dialog:visible').first().locator('.el-dialog__headerbtn').click();
 
     await page.getByRole('button', { name: /退出登录/ }).click();
     await page.getByText('确定要退出登录吗？', { exact: false }).waitFor({ timeout: 5000 });
