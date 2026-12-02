@@ -10,8 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import require_admin
-from app.core.utils import get_app_now_naive
-from app.core.utils import parse_date_to_app_timezone
+from app.core.utils import get_app_now_naive, parse_date_to_app_timezone
 from app.models.models import (
     CPSForwardDecision, CPSForwardReviewAudit, CPSForwardRetryAttempt,
     CPSForwardRetryOutbox, CPSForwardRetryAudit, User,
@@ -238,7 +237,12 @@ async def request_cps_retry_attempt(
     if decision is None:
         raise HTTPException(status_code=404, detail="CPS 决策不存在")
 
-    request_key = hashlib.sha256(payload.request_key.encode("utf-8")).hexdigest()
+    if not payload.request_key.strip() or not payload.reason.strip():
+        raise HTTPException(status_code=422, detail="幂等键和申请理由不能为空")
+    if decision.decision != "forward":
+        raise HTTPException(status_code=409, detail="只有实际应转发的 CPS 决策允许申请受控补发")
+
+    request_key = hashlib.sha256(payload.request_key.strip().encode("utf-8")).hexdigest()
     existing_result = await db.execute(
         select(CPSForwardRetryAttempt).where(
             CPSForwardRetryAttempt.decision_id == decision_id,
@@ -284,7 +288,7 @@ async def request_cps_retry_attempt(
     active_result = await db.execute(
         select(CPSForwardRetryAttempt.id).where(
             CPSForwardRetryAttempt.decision_id == decision_id,
-            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved")),
+            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved", "unknown")),
         ).limit(1)
     )
     if active_result.scalar_one_or_none() is not None:
