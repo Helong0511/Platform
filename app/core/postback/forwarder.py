@@ -16,7 +16,7 @@ import logging
 import json
 from typing import Dict, Any, Optional
 from datetime import datetime
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -104,10 +104,8 @@ def _redact_cps_target_url_for_log(url: Optional[str]) -> str:
             hostname = f"[{hostname}]"
         if parsed.port:
             hostname = f"{hostname}:{parsed.port}"
-        redacted_query = urlencode([
-            (key, "[REDACTED]") for key, _value in parse_qsl(parsed.query, keep_blank_values=True)
-        ])
-        return urlunsplit((parsed.scheme, hostname, parsed.path, redacted_query, ""))
+        # 路径和查询值都可能携带 token、click_id 或个人数据；日志只保留 scheme/host。
+        return urlunsplit((parsed.scheme, hostname, "/[REDACTED]", "", ""))
     except (TypeError, ValueError):
         return "[REDACTED_CPS_TARGET_URL]"
 
