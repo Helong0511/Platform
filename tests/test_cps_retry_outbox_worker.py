@@ -22,6 +22,7 @@ def test_controlled_retry_worker_requires_explicit_true_value(monkeypatch, value
 @pytest.mark.asyncio
 async def test_disabled_worker_does_not_open_database(monkeypatch):
     monkeypatch.delenv("CPS_CONTROLLED_RETRY_WORKER_ENABLED", raising=False)
+    monkeypatch.delenv("CPS_CONTROLLED_RETRY_OUTBOX_RECOVERY_ONLY", raising=False)
 
     class _UnexpectedDatabaseUse:
         def __call__(self, *args, **kwargs):
