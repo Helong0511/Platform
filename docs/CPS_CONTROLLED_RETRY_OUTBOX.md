@@ -28,7 +28,7 @@ CPS_CONTROLLED_RETRY_WORKER_ENABLED=true
 - 每次只认领一条 Outbox，数据库行锁按 decision → attempt → outbox 顺序获取。
 - 使用随机 lease token，发送前由 Forwarder 再次校验 token、租约有效期、审批人分离、最新证据和财务/目标快照。
 - HTTP 超时、非 2xx、Forwarder 异常或进程在发送窗口崩溃，都不能证明下游未处理：attempt/outbox 收敛为 `unknown`，必须人工核对。
-- processing 租约过期时只停车，不重新置为 pending，不自动重发。
+- processing 租约过期时只停车，不重新置为 pending，不自动重发；Worker 结果、租约恢复结果会以 `actor_type=system` 追加到补发审计表。
 - 如果原决策已经持久化为 `sent`，恢复过程只把 attempt/outbox 修复为 `sent`。
 - Worker 发送期间人工核对接口返回 409；等待发送结果或租约到期恢复后再核对。
 - 明确确认未送达后，旧 attempt/outbox 终止为 failed，需创建新的幂等申请并再次双人审批；确认已送达则原决策转为 sent。
