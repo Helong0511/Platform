@@ -1,23 +1,21 @@
 """CPS 双人审批补发 Outbox Worker。
 
 安全边界：
-- 默认关闭；仅消费已审批、原决策仍 unknown 且最新人工证据确认未送达的独立 Outbox。
-- 过期 processing 租约收敛为 unknown，绝不重新入队。
-- 每个 attempt 最多发起一次 HTTP；任何发送后不确定结果都停车等待人工核对。
+- 默认关闭；只消费双人审批通过、原决策仍 unknown 且最近证据确认未送达的独立 Outbox。
+- 所有状态锁按 decision -> attempt -> outbox 顺序获取，避免与人工核对/审批形成死锁。
+- 过期 processing 租约收敛为 unknown（若原决策已持久化 sent 则修复为 sent），绝不重新入队。
+- 每个 attempt 最多发起一次 HTTP；发送后不确定结果停车等待人工核对。
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import secrets
-from datetime import timedelta
-from typing import Optional
 
 from sqlalchemy import or_, select
 
 from app.core.database import AsyncSessionLocal
-from app.core.utils import get_app_now_naive, get_app_now_sql_expression
+from app.core.utils import get_app_now_sql_expression
 from app.models.models import (
     CPSForwardDecision,
     CPSForwardReviewAudit,
@@ -36,7 +34,7 @@ CPS_RETRY_OUTBOX_MAX_BATCH_SIZE = 5
 
 
 def cps_retry_outbox_worker_enabled() -> bool:
-    """生产默认关闭；完成迁移、密钥/目标配置和验收后才显式开启。"""
+    """生产默认关闭；完成迁移、凭据/目标配置和验收后才显式开启。"""
     return os.getenv("CPS_CONTROLLED_RETRY_WORKER_ENABLED", "").strip().lower() in {
         "1", "true", "yes", "on",
     }
@@ -52,10 +50,10 @@ async def _latest_review(db, decision_id: int):
     return result.scalars().first()
 
 
-async def _recover_expired_processing(db) -> int:
-    """租约过期后停车；若原决策已确认 sent，则只修复 Outbox 状态，不重复发送。"""
-    rows = (await db.execute(
-        select(CPSForwardRetryOutbox)
+async def _recover_expired_processing(db) -> tuple[int, int]:
+    """按 decision -> attempt -> outbox 顺序恢复过期租约，不重新发送。"""
+    candidates = (await db.execute(
+        select(CPSForwardRetryOutbox.id, CPSForwardRetryOutbox.attempt_id)
         .where(
             CPSForwardRetryOutbox.status == "processing",
             or_(
@@ -65,94 +63,126 @@ async def _recover_expired_processing(db) -> int:
         )
         .order_by(CPSForwardRetryOutbox.id.asc())
         .limit(CPS_RETRY_OUTBOX_RECOVERY_BATCH_SIZE)
-        .with_for_update(skip_locked=True)
-    )).scalars().all()
-    recovered = 0
-    for outbox in rows:
+    )).all()
+    sent_count = 0
+    unknown_count = 0
+
+    for outbox_id, attempt_id in candidates:
+        attempt_preview = await db.get(CPSForwardRetryAttempt, attempt_id)
+        if attempt_preview is None:
+            continue
+        decision = await db.scalar(
+            select(CPSForwardDecision)
+            .where(CPSForwardDecision.id == attempt_preview.decision_id)
+            .with_for_update(skip_locked=True)
+        )
+        if decision is None:
+            continue
         attempt = await db.scalar(
             select(CPSForwardRetryAttempt)
-            .where(CPSForwardRetryAttempt.id == outbox.attempt_id)
-            .with_for_update()
+            .where(CPSForwardRetryAttempt.id == attempt_id)
+            .with_for_update(skip_locked=True)
         )
-        decision = None
-        if attempt is not None:
-            decision = await db.scalar(
-                select(CPSForwardDecision)
-                .where(CPSForwardDecision.id == attempt.decision_id)
-                .with_for_update()
+        if attempt is None:
+            continue
+        outbox = await db.scalar(
+            select(CPSForwardRetryOutbox)
+            .where(CPSForwardRetryOutbox.id == outbox_id)
+            .with_for_update(skip_locked=True)
+        )
+        if (
+            outbox is None
+            or outbox.status != "processing"
+            or (
+                outbox.lease_expires_at is not None
+                and outbox.lease_expires_at > get_app_now_sql_expression()
             )
-        if decision is not None and decision.forward_status == "sent":
+        ):
+            continue
+
+        if decision.forward_status == "sent":
             outbox.status = "sent"
-            if attempt is not None:
-                attempt.status = "sent"
+            attempt.status = "sent"
+            sent_count += 1
         else:
             outbox.status = "unknown"
-            if attempt is not None and attempt.status == "approved":
+            if attempt.status == "approved":
                 attempt.status = "unknown"
+            unknown_count += 1
         outbox.lease_token = None
         outbox.lease_expires_at = None
-        recovered += 1
-    return recovered
+
+    return sent_count, unknown_count
 
 
 async def _claim_next_outbox() -> tuple[int, int, int, str] | None:
-    """只 claim 一条，确保每条任务的完整 lease 时间预算从即将发送时开始。"""
+    """每次只 claim 一条；先锁 decision，再锁 attempt/outbox。"""
     async with AsyncSessionLocal() as db:
-        await _recover_expired_processing(db)
-        outbox = await db.scalar(
-            select(CPSForwardRetryOutbox)
+        candidates = (await db.execute(
+            select(CPSForwardRetryOutbox.id, CPSForwardRetryOutbox.attempt_id)
             .where(
                 CPSForwardRetryOutbox.status == "pending",
                 CPSForwardRetryOutbox.available_at <= get_app_now_sql_expression(),
             )
             .order_by(CPSForwardRetryOutbox.id.asc())
-            .limit(1)
-            .with_for_update(skip_locked=True)
-        )
-        if outbox is None:
-            await db.commit()
-            return None
+            .limit(20)
+        )).all()
 
-        attempt = await db.scalar(
-            select(CPSForwardRetryAttempt)
-            .where(CPSForwardRetryAttempt.id == outbox.attempt_id)
-            .with_for_update()
-        )
-        decision = None
-        latest_review = None
-        if attempt is not None:
+        for outbox_id, attempt_id in candidates:
+            attempt_preview = await db.get(CPSForwardRetryAttempt, attempt_id)
+            if attempt_preview is None:
+                continue
             decision = await db.scalar(
                 select(CPSForwardDecision)
-                .where(CPSForwardDecision.id == attempt.decision_id)
-                .with_for_update()
+                .where(CPSForwardDecision.id == attempt_preview.decision_id)
+                .with_for_update(skip_locked=True)
             )
-            if decision is not None:
-                latest_review = await _latest_review(db, decision.id)
+            if decision is None:
+                continue
+            attempt = await db.scalar(
+                select(CPSForwardRetryAttempt)
+                .where(CPSForwardRetryAttempt.id == attempt_id)
+                .with_for_update(skip_locked=True)
+            )
+            if attempt is None:
+                continue
+            outbox = await db.scalar(
+                select(CPSForwardRetryOutbox)
+                .where(CPSForwardRetryOutbox.id == outbox_id)
+                .with_for_update(skip_locked=True)
+            )
+            if (
+                outbox is None
+                or outbox.status != "pending"
+                or outbox.available_at > get_app_now_sql_expression()
+            ):
+                continue
 
-        if not cps_retry_attempt_matches_decision(attempt, decision, latest_review):
-            outbox.status = "failed"
-            outbox.lease_token = None
-            outbox.lease_expires_at = None
-            if attempt is not None and attempt.status == "approved":
-                attempt.status = "failed"
+            latest_review = await _latest_review(db, decision.id)
+            if not cps_retry_attempt_matches_decision(attempt, decision, latest_review):
+                outbox.status = "failed"
+                outbox.lease_token = None
+                outbox.lease_expires_at = None
+                if attempt.status == "approved":
+                    attempt.status = "failed"
+                await db.commit()
+                logger.warning("CPS retry Outbox preflight rejected: outbox_id=%s", outbox_id)
+                return (-1, -1, -1, "")
+
+            token = secrets.token_hex(16)
+            outbox.status = "processing"
+            outbox.lease_token = token
+            outbox.lease_expires_at = get_app_now_sql_expression(CPS_RETRY_OUTBOX_LEASE_SECONDS)
+            outbox.dispatch_count = int(outbox.dispatch_count or 0) + 1
+            claimed = (int(outbox.id), int(attempt.id), int(decision.id), token)
             await db.commit()
-            logger.warning(
-                "CPS retry Outbox preflight rejected: outbox_id=%s",
-                outbox.id,
-            )
-            return (-1, -1, -1, "")
+            return claimed
 
-        token = secrets.token_hex(16)
-        outbox.status = "processing"
-        outbox.lease_token = token
-        outbox.lease_expires_at = get_app_now_sql_expression(CPS_RETRY_OUTBOX_LEASE_SECONDS)
-        outbox.dispatch_count = int(outbox.dispatch_count or 0) + 1
-        claimed = (int(outbox.id), int(attempt.id), int(decision.id), token)
         await db.commit()
-        return claimed
+        return None
 
 
-async def _find_conversion(db, decision: CPSForwardDecision) -> Optional[PostbackConversion]:
+async def _find_conversion(db, decision: CPSForwardDecision) -> PostbackConversion | None:
     query = select(PostbackConversion).where(
         PostbackConversion.platform == decision.platform,
         PostbackConversion.conversion_id == decision.conversion_id,
@@ -171,62 +201,26 @@ async def _find_conversion(db, decision: CPSForwardDecision) -> Optional[Postbac
     return rows[0] if len(rows) == 1 else None
 
 
-async def _finalize_outbox(
-    *,
-    outbox_id: int,
-    attempt_id: int,
-    lease_token: str,
-    outcome: str,
-) -> bool:
-    """只允许持有原 lease token 的 Worker 完成；丢失租约的旧 Worker 不得覆盖状态。"""
-    if outcome not in {"sent", "failed", "unknown"}:
-        raise ValueError("unsupported CPS retry outbox outcome")
-    async with AsyncSessionLocal() as db:
-        outbox = await db.scalar(
-            select(CPSForwardRetryOutbox)
-            .where(
-                CPSForwardRetryOutbox.id == outbox_id,
-                CPSForwardRetryOutbox.attempt_id == attempt_id,
-                CPSForwardRetryOutbox.status == "processing",
-                CPSForwardRetryOutbox.lease_token == lease_token,
-            )
-            .with_for_update()
-        )
-        if outbox is None:
-            await db.rollback()
-            return False
-        attempt = await db.scalar(
-            select(CPSForwardRetryAttempt)
-            .where(CPSForwardRetryAttempt.id == attempt_id)
-            .with_for_update()
-        )
-        if attempt is None:
-            await db.rollback()
-            return False
-        outbox.status = outcome
-        attempt.status = outcome
-        outbox.lease_token = None
-        outbox.lease_expires_at = None
-        await db.commit()
-        return True
-
-
-async def _decision_is_sent(decision_id: int) -> bool:
-    async with AsyncSessionLocal() as db:
-        decision = await db.get(CPSForwardDecision, decision_id)
-        return bool(decision and decision.forward_status == "sent")
-
-
 async def _process_claimed_outbox(
     outbox_id: int,
     attempt_id: int,
     decision_id: int,
     lease_token: str,
 ) -> str:
-    """重新复核租约/证据后调用专用 CPS Forwarder；不触碰普通队列。"""
+    """发送前按统一锁顺序复核；HTTP 由原 CPS Forwarder 执行。"""
     from app.core.postback.forwarder import PostbackForwarder
 
     async with AsyncSessionLocal() as db:
+        decision = await db.scalar(
+            select(CPSForwardDecision)
+            .where(CPSForwardDecision.id == decision_id)
+            .with_for_update()
+        )
+        attempt = await db.scalar(
+            select(CPSForwardRetryAttempt)
+            .where(CPSForwardRetryAttempt.id == attempt_id)
+            .with_for_update()
+        )
         outbox = await db.scalar(
             select(CPSForwardRetryOutbox)
             .where(
@@ -238,21 +232,11 @@ async def _process_claimed_outbox(
             )
             .with_for_update()
         )
-        attempt = await db.scalar(
-            select(CPSForwardRetryAttempt)
-            .where(CPSForwardRetryAttempt.id == attempt_id)
-            .with_for_update()
-        )
-        decision = await db.scalar(
-            select(CPSForwardDecision)
-            .where(CPSForwardDecision.id == decision_id)
-            .with_for_update()
-        )
         latest_review = await _latest_review(db, decision_id)
         if (
-            outbox is None
+            decision is None
             or attempt is None
-            or decision is None
+            or outbox is None
             or attempt.decision_id != decision_id
             or not cps_retry_attempt_matches_decision(attempt, decision, latest_review)
         ):
@@ -268,7 +252,7 @@ async def _process_claimed_outbox(
         publisher_id = int(decision.publisher_id)
         await db.commit()
 
-        # Forwarder 会再次锁定并核验 attempt/outbox/token，普通 Worker 仍无法处理 unknown。
+        # Forwarder 会再次锁 decision -> attempt -> outbox/token；普通 Worker 仍无法处理 unknown。
         result = await PostbackForwarder.forward_to_publisher(
             conversion=conversion,
             db=db,
@@ -284,15 +268,71 @@ async def _process_claimed_outbox(
     return "sent" if await _decision_is_sent(decision_id) else "unknown"
 
 
+async def _decision_is_sent(decision_id: int) -> bool:
+    async with AsyncSessionLocal() as db:
+        decision = await db.get(CPSForwardDecision, decision_id)
+        return bool(decision and decision.forward_status == "sent")
+
+
+async def _finalize_outbox(
+    *,
+    outbox_id: int,
+    attempt_id: int,
+    lease_token: str,
+    outcome: str,
+) -> bool:
+    """只允许持有原 lease token 且 lease 未过期的 Worker 完成。"""
+    if outcome not in {"sent", "failed", "unknown"}:
+        raise ValueError("unsupported CPS retry outbox outcome")
+    async with AsyncSessionLocal() as db:
+        attempt_preview = await db.get(CPSForwardRetryAttempt, attempt_id)
+        if attempt_preview is None:
+            await db.rollback()
+            return False
+        decision = await db.scalar(
+            select(CPSForwardDecision)
+            .where(CPSForwardDecision.id == attempt_preview.decision_id)
+            .with_for_update()
+        )
+        if decision is None:
+            await db.rollback()
+            return False
+        attempt = await db.scalar(
+            select(CPSForwardRetryAttempt)
+            .where(CPSForwardRetryAttempt.id == attempt_id)
+            .with_for_update()
+        )
+        outbox = await db.scalar(
+            select(CPSForwardRetryOutbox)
+            .where(
+                CPSForwardRetryOutbox.id == outbox_id,
+                CPSForwardRetryOutbox.attempt_id == attempt_id,
+                CPSForwardRetryOutbox.status == "processing",
+                CPSForwardRetryOutbox.lease_token == lease_token,
+                CPSForwardRetryOutbox.lease_expires_at > get_app_now_sql_expression(),
+            )
+            .with_for_update()
+        )
+        if attempt is None or outbox is None:
+            await db.rollback()
+            return False
+        if decision.forward_status == "sent":
+            outcome = "sent"
+        outbox.status = outcome
+        attempt.status = outcome
+        outbox.lease_token = None
+        outbox.lease_expires_at = None
+        await db.commit()
+        return True
+
+
 async def process_cps_retry_outbox_batch(
     *,
     batch_size: int = CPS_RETRY_OUTBOX_DEFAULT_BATCH_SIZE,
 ) -> dict[str, int]:
-    """消费经双人审批的补发 Outbox；默认关闭，未知结果绝不自动重试。"""
+    """消费双人审批 Outbox；默认关闭，unknown 永不自动重试。"""
     if batch_size < 1 or batch_size > CPS_RETRY_OUTBOX_MAX_BATCH_SIZE:
-        raise ValueError(
-            f"batch_size must be between 1 and {CPS_RETRY_OUTBOX_MAX_BATCH_SIZE}"
-        )
+        raise ValueError(f"batch_size must be between 1 and {CPS_RETRY_OUTBOX_MAX_BATCH_SIZE}")
     stats = {
         "enabled": 1 if cps_retry_outbox_worker_enabled() else 0,
         "claimed": 0,
@@ -304,6 +344,13 @@ async def process_cps_retry_outbox_batch(
     }
     if not stats["enabled"]:
         return stats
+
+    async with AsyncSessionLocal() as db:
+        recovered_sent, recovered_unknown = await _recover_expired_processing(db)
+        await db.commit()
+    stats["sent"] += recovered_sent
+    stats["unknown"] += recovered_unknown
+    stats["expired_parked"] += recovered_unknown
 
     for _ in range(batch_size):
         claim = await _claim_next_outbox()
