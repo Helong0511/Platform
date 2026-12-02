@@ -432,6 +432,7 @@ async def approve_cps_retry_attempt(
         select(CPSForwardRetryAttempt)
         .where(CPSForwardRetryAttempt.id == attempt_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     attempt = attempt_result.scalar_one_or_none()
     if decision is None:
