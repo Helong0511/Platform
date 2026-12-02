@@ -35,6 +35,7 @@ from app.services.cps_forwarding import (
     cps_decision_matches_conversion,
     cps_decision_requires_manual_review,
     cps_delivery_result_status,
+    cps_publisher_target_fingerprint,
 )
 from app.core.url.url_params_util import (
     build_click_association_payload,
@@ -245,6 +246,26 @@ class PostbackForwarder:
             logger.warning(f"渠道未激活：publisher_id={publisher_id}")
             return None
         
+        # CPS 决策必须绑定首次决策时的下游目标配置指纹；缺失或变化均停车。
+        # 旧决策没有该指纹时不猜测目标，避免配置轮换后把历史转化发往新地址。
+        if cps_decision is not None:
+            try:
+                decision_snapshot = json.loads(cps_decision.rule_snapshot or "{}")
+            except (TypeError, ValueError):
+                decision_snapshot = {}
+            expected_target_fingerprint = str(decision_snapshot.get("publisher_target_fingerprint") or "")
+            actual_target_fingerprint = cps_publisher_target_fingerprint(publisher)
+            if not expected_target_fingerprint or expected_target_fingerprint != actual_target_fingerprint:
+                cps_decision.forward_status = "unknown"
+                cps_decision.updated_at = get_app_now_naive()
+                await db.commit()
+                logger.critical(
+                    "CPS 下游目标配置与决策快照不一致或快照缺失，已在 HTTP 前停车：decision_id=%s publisher_id=%s",
+                    cps_decision.id,
+                    publisher_id,
+                )
+                raise RuntimeError("CPS 下游目标配置与首次决策快照不一致，已停车并需人工核对")
+
         # 详细日志：渠道信息
         logger.info(f"=== 渠道信息 ===")
         logger.info(f"渠道名称: {publisher.publisher_name}")
