@@ -3,7 +3,7 @@
  *
  * CRUD 扣量规则，以及扣量日志查询、手动触发扣量等管理端接口。
  */
-import { request } from '@/utils/api';
+import { request, requestBlobDownload } from '@/utils/api';
 import { createCrudApi } from '@/utils/crudApi';
 import { withCsrfMutate } from '@/utils/csrfMutate';
 
@@ -109,5 +109,20 @@ export function batchDeleteDeductionConfigs(data) {
       },
       { returnDataOnly: true }
     )
+  );
+}
+
+
+/**
+ * 使用统一认证请求下载扣量统计文件，避免 window.open 丢失 Bearer Token。
+ */
+export function exportDeductionStats(params) {
+  return requestBlobDownload(
+    {
+      url: '/api/v1/conversion-deductions/stats/export',
+      method: 'get',
+      params
+    },
+    { defaultFilename: '扣量统计.xlsx' }
   );
 }
