@@ -7,6 +7,7 @@ from app.models.models import CPSForwardDecision, PostbackForwardQueue
 from app.services.cps_forwarding import (
     enqueue_cps_forward_targets,
     cps_publisher_target_fingerprint,
+    cps_decision_allows_delivery,
 )
 
 
@@ -184,3 +185,25 @@ async def test_terminal_cps_decision_is_never_requeued(status):
 
     assert queued == 0
     assert db.added == []
+
+
+@pytest.mark.parametrize(
+    ("decision", "status", "allowed"),
+    [
+        ("forward", "pending", True),
+        ("forward", "sent", False),
+        ("forward", "failed", False),
+        ("forward", "unknown", False),
+        ("forward", "skipped", False),
+        ("volume_deducted", "skipped", False),
+        ("unexpected", "pending", False),
+        (None, "pending", False),
+    ],
+)
+def test_cps_worker_only_allows_forward_pending_decisions(decision, status, allowed):
+    if decision is None:
+        value = None
+    else:
+        value = SimpleNamespace(decision=decision, forward_status=status)
+
+    assert cps_decision_allows_delivery(value) is allowed
