@@ -7,6 +7,8 @@ const failures = [];
 
 const mockApi = async (page) => {
   let currentUser = null;
+  let retryAttemptCreated = false;
+  let retryAttemptStatus = 'awaiting_approval';
 
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -150,10 +152,59 @@ const mockApi = async (page) => {
           data: [{
             id: 9, created_at: '2026-12-02T09:00:00', conversion_id: 'e2e-cps-unknown',
             platform: 'e2e', event_name: 'Purchase', advertiser_id: 11, publisher_id: 22,
-            final_amount: '10.00', currency: 'USD'
+            final_amount: '10.00', currency: 'USD',
+            latest_review_outcome: 'confirmed_not_delivered',
+            has_active_retry_attempt: false, can_request_retry: true
           }],
           total: 1, page: 1, page_size: 20, total_pages: 1
         })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/decisions/9/retry-attempts' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({
+          success: true,
+          data: retryAttemptCreated ? [{
+            id: 100, attempt_number: 1, status: retryAttemptStatus,
+            requested_by_user_id: 202, approved_by_user_id: retryAttemptStatus === 'approved' ? 101 : null,
+            reason: 'E2E 已确认下游未收到该转化', evidence_reference: 'e2e-ticket-100',
+            approval_reason: retryAttemptStatus === 'approved' ? 'E2E 独立管理员审批' : null,
+            final_amount: '10.00', currency: 'USD', created_at: '2026-12-02T09:00:00', approved_at: null
+          }] : []
+        })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/decisions/9/retry-attempts' && request.method() === 'POST') {
+      retryAttemptCreated = true;
+      retryAttemptStatus = 'awaiting_approval';
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({ success: true, idempotent_replay: false, data: { attempt_id: 100, attempt_number: 1, status: retryAttemptStatus } })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/retry-attempts/100/approve' && request.method() === 'POST') {
+      retryAttemptStatus = 'approved';
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({ success: true, data: { attempt_id: 100, status: 'approved', outbox_status: 'pending', dispatch_started: false } })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/retry-attempts/100/audits' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({ success: true, data: [
+          { id: 1, actor_type: 'user', actor_user_id: 202, action: 'requested', reason: 'E2E 已确认下游未收到该转化', created_at: '2026-12-02T09:00:00' },
+          { id: 2, actor_type: 'user', actor_user_id: 101, action: 'approved', reason: 'E2E 独立管理员审批', created_at: '2026-12-02T09:01:00' }
+        ] })
       });
       return;
     }
@@ -370,8 +421,19 @@ try {
     await page.locator('.el-tabs__content .el-tab-pane:visible')
       .getByText('e2e-cps-conversion', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByRole('tab', { name: '未知投递核对' }).click();
-    await page.locator('.el-tabs__content .el-tab-pane:visible')
-      .getByText('e2e-cps-unknown', { exact: true }).waitFor({ timeout: 10000 });
+    const unknownPane = page.locator('.el-tabs__content .el-tab-pane:visible');
+    await unknownPane.getByText('e2e-cps-unknown', { exact: true }).waitFor({ timeout: 10000 });
+    await unknownPane.getByRole('button', { name: '申请受控补发' }).click();
+    await page.locator('.el-dialog:visible').getByRole('textbox').last()
+      .fill('E2E 已核对下游日志，确认未收到该转化');
+    await page.locator('.el-dialog:visible').getByRole('button', { name: '提交申请' }).click();
+    await page.locator('.el-dialog:visible').getByText('awaiting_approval', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-dialog:visible').getByRole('button', { name: '审批' }).click();
+    await page.locator('.el-message-box:visible').locator('textarea').fill('E2E 独立管理员复核证据并批准');
+    await page.locator('.el-message-box:visible').getByRole('button', { name: '确认审批' }).click();
+    await page.locator('.el-dialog:visible').getByText('approved', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-dialog:visible').getByRole('button', { name: '审计' }).click();
+    await page.locator('.el-dialog:visible').getByText('requested', { exact: true }).waitFor({ timeout: 10000 });
 
     await page.getByRole('button', { name: /退出登录/ }).click();
     await page.getByText('确定要退出登录吗？', { exact: false }).waitFor({ timeout: 5000 });
