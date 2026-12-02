@@ -253,16 +253,6 @@ class PostbackForwarder:
         if cps_decision is not None:
             publisher = await db.get(Publisher, publisher_id, populate_existing=True)
 
-        # 检查渠道是否存在且有 postback_url
-        if not publisher or not publisher.postback_url:
-            logger.warning(f"渠道无 Postback URL：publisher_id={publisher_id}")
-            return None
-        
-        # 检查渠道是否激活
-        if not publisher.is_active:
-            logger.warning(f"渠道未激活：publisher_id={publisher_id}")
-            return None
-        
         # CPS 决策必须绑定首次决策时的下游目标配置指纹；缺失或变化均停车。
         # 旧决策没有该指纹时不猜测目标，避免配置轮换后把历史转化发往新地址。
         if cps_decision is not None:
@@ -277,6 +267,16 @@ class PostbackForwarder:
                 )
                 raise RuntimeError("CPS 下游目标配置与首次决策快照不一致，已停车并需人工核对")
 
+        # 检查渠道是否存在且有 postback_url
+        if not publisher or not publisher.postback_url:
+            logger.warning(f"渠道无 Postback URL：publisher_id={publisher_id}")
+            return None
+        
+        # 检查渠道是否激活
+        if not publisher.is_active:
+            logger.warning(f"渠道未激活：publisher_id={publisher_id}")
+            return None
+        
         # 详细日志：渠道信息
         logger.info(f"=== 渠道信息 ===")
         logger.info(f"渠道名称: {publisher.publisher_name}")
