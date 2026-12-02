@@ -171,6 +171,8 @@ const reviewForm = reactive({ outcome: '', reason: '', evidence_reference: '' })
 const historyDialogVisible = ref(false);
 const historyLoading = ref(false);
 const reviewHistory = ref([]);
+// 防止快速切换核对记录时，旧请求覆盖当前选中的记录。
+let reviewHistoryRequestSequence = 0;
 // 为并发筛选/分页请求分配序号，避免较早的慢请求覆盖最新查询结果。
 let activeLoadSequence = 0;
 
@@ -260,16 +262,22 @@ async function submitReview() {
   }
 }
 async function openReviewHistory(row) {
+  const requestSequence = ++reviewHistoryRequestSequence;
   historyDialogVisible.value = true;
   historyLoading.value = true;
   reviewHistory.value = [];
   try {
     const result = responseBody(await getCpsDecisionReviews(row.id));
+    if (requestSequence !== reviewHistoryRequestSequence) return;
     reviewHistory.value = result?.data || [];
   } catch (error) {
-    ElMessage.error(error?.message || '加载核对历史失败');
+    if (requestSequence === reviewHistoryRequestSequence) {
+      ElMessage.error(error?.message || '加载核对历史失败');
+    }
   } finally {
-    historyLoading.value = false;
+    if (requestSequence === reviewHistoryRequestSequence) {
+      historyLoading.value = false;
+    }
   }
 }
 function reset() {
