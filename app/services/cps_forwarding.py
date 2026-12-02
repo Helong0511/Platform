@@ -42,6 +42,32 @@ def cps_decision_matches_conversion(
         return False
 
 
+
+def cps_conversion_source_fingerprint(conversion) -> str:
+    """对会影响 CPS 请求的转化源字段生成摘要；不持久化原始 PII。"""
+    if conversion is None:
+        return ""
+    payload = {
+        "platform": getattr(conversion, "platform", None),
+        "conversion_id": getattr(conversion, "conversion_id", None),
+        "event_name": getattr(conversion, "event_name", None),
+        "event_value": str(getattr(conversion, "event_value", None) or ""),
+        "ip": getattr(conversion, "ip", None),
+        "click_id": getattr(conversion, "click_id", None),
+        "click_time": (
+            getattr(conversion, "click_time", None).isoformat()
+            if getattr(conversion, "click_time", None) is not None
+            else None
+        ),
+        "offer_id": getattr(conversion, "offer_id", None),
+        "product_id": getattr(conversion, "product_id", None),
+        "advertiser_id": getattr(conversion, "advertiser_id", None),
+        "publisher_id": getattr(conversion, "publisher_id", None),
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def cps_publisher_target_fingerprint(publisher) -> str:
     """对下游投递关键配置生成不可逆指纹；不把含凭据的 URL 写入决策快照。"""
     if publisher is None:
@@ -189,6 +215,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 "currency": currency,
                 "currency_source": currency_source,
                 "publisher_target_fingerprint": cps_publisher_target_fingerprint(publisher),
+                "conversion_source_fingerprint": cps_conversion_source_fingerprint(conversion),
             }
             existing = CPSForwardDecision(
                 platform=identity[0],
