@@ -334,7 +334,7 @@ MIGRATION_MANIFEST: tuple[Migration, ...] = (
     Migration(
         revision="20261202_cps_zzzzz_retry_outbox_fencing",
         path="sql/migrations/20261202_cps_zzzzz_retry_outbox_fencing.sql",
-        sha256="69fc3d16ae0835e5f254bd0b388bed769ca272e76bfd6e598ebb6dccfaa6125b",
+        sha256="7c2a19c19094198c1c166726f4b73c8ad4685182f12fca305aa7778ee3a97875",
         depends_on=("20261202_cps_zzzz_controlled_retry_approval_outbox",),
     ),
 
