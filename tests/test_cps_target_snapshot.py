@@ -107,3 +107,14 @@ def test_target_snapshot_fails_closed_when_auth_credential_store_missing(monkeyp
     )
     monkeypatch.delenv("CPS_POSTBACK_CREDENTIALS_FILE", raising=False)
     assert encrypt_target_snapshot(publisher, "a" * 64, "decision-auth-missing") is None
+
+
+
+def test_target_snapshot_rejects_http_when_auth_is_configured(snapshot_key):
+    publisher = SimpleNamespace(
+        postback_url="http://old.example/callback",
+        postback_method="POST",
+        postback_auth_credential_ref="vault://cps/publisher-45",
+        postback_auth_credential_version="credential-v3",
+    )
+    assert encrypt_target_snapshot(publisher, "a" * 64, "decision-http-auth") is None
