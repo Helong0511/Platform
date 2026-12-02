@@ -87,17 +87,17 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
             continue
         outbox = await db.scalar(
             select(CPSForwardRetryOutbox)
-            .where(CPSForwardRetryOutbox.id == outbox_id)
+            .where(
+                CPSForwardRetryOutbox.id == outbox_id,
+                CPSForwardRetryOutbox.status == "processing",
+                or_(
+                    CPSForwardRetryOutbox.lease_expires_at.is_(None),
+                    CPSForwardRetryOutbox.lease_expires_at <= get_app_now_sql_expression(),
+                ),
+            )
             .with_for_update(skip_locked=True)
         )
-        if (
-            outbox is None
-            or outbox.status != "processing"
-            or (
-                outbox.lease_expires_at is not None
-                and outbox.lease_expires_at > get_app_now_sql_expression()
-            )
-        ):
+        if outbox is None:
             continue
 
         if decision.forward_status == "sent":
@@ -148,14 +148,14 @@ async def _claim_next_outbox() -> tuple[int, int, int, str] | None:
                 continue
             outbox = await db.scalar(
                 select(CPSForwardRetryOutbox)
-                .where(CPSForwardRetryOutbox.id == outbox_id)
+                .where(
+                    CPSForwardRetryOutbox.id == outbox_id,
+                    CPSForwardRetryOutbox.status == "pending",
+                    CPSForwardRetryOutbox.available_at <= get_app_now_sql_expression(),
+                )
                 .with_for_update(skip_locked=True)
             )
-            if (
-                outbox is None
-                or outbox.status != "pending"
-                or outbox.available_at > get_app_now_sql_expression()
-            ):
+            if outbox is None:
                 continue
 
             latest_review = await _latest_review(db, decision.id)
