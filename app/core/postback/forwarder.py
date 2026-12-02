@@ -274,7 +274,12 @@ class PostbackForwarder:
         cps_auth_headers = None
         cps_auth_expected_origin = None
         if cps_decision_id is not None:
-            cps_decision = await db.get(CPSForwardDecision, cps_decision_id)
+            decision_result = await db.execute(
+                select(CPSForwardDecision)
+                .where(CPSForwardDecision.id == cps_decision_id)
+                .with_for_update()
+            )
+            cps_decision = decision_result.scalar_one_or_none()
             decision_advertiser_id = (
                 getattr(conversion, "advertiser_id", None)
                 or click_association_data.get("advertiser_id")
