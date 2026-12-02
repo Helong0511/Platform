@@ -95,6 +95,18 @@ const mockApi = async (page) => {
       return;
     }
 
+    if (pathname === '/api/v1/conversion-deductions/logs/export' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        headers: {
+          'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'content-disposition': "attachment; filename*=UTF-8''%E6%89%A3%E9%87%8F%E6%97%A5%E5%BF%97.xlsx"
+        },
+        body: 'isolated-e2e-logs-xlsx'
+      });
+      return;
+    }
+
     if (pathname === '/api/v1/cps/options' && request.method() === 'GET') {
       await route.fulfill({
         status: 200, headers,
@@ -504,6 +516,24 @@ try {
     await page.getByRole('button', { name: '导出统计' }).click();
     const download = await downloadPromise;
     assert.equal(download.suggestedFilename(), '扣量统计.xlsx');
+    await context.close();
+  }
+
+  // 扣量日志导出同样必须走统一认证的 Blob 下载器。
+  {
+    const { context, page } = await newPage({ width: 1365, height: 900 });
+    await loginAs(page, 'e2e_admin');
+    await page.waitForURL('**/app/dashboard', { timeout: 15000 });
+    await page.goto(baseURL + '/app/admin/deduction-logs');
+    await page.locator('.deduction-logs .header-title').waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => {
+      const button = [...document.querySelectorAll('button')].find((item) => item.innerText.includes('导出日志'));
+      return button && !button.disabled;
+    }, undefined, { timeout: 10000 });
+    const downloadPromise = page.waitForEvent('download', { timeout: 10000 });
+    await page.getByRole('button', { name: '导出日志' }).click();
+    const download = await downloadPromise;
+    assert.equal(download.suggestedFilename(), '扣量日志.xlsx');
     await context.close();
   }
 
