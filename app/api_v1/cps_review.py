@@ -108,11 +108,11 @@ async def list_unknown_decisions(
             and len(target_fingerprint) == 64
             and _positive_publisher_config_version(rule_snapshot) is not None
         )
-        can_request_retry = (
-            row.forward_status == "unknown"
-            and latest_outcome == "confirmed_not_delivered"
-            and snapshot_ready
-            and active_attempt is None
+        can_request_retry = cps_retry_request_allowed(
+            row.forward_status,
+            latest_outcome,
+            snapshot_ready,
+            has_active_attempt=active_attempt is not None,
         )
         data.append({
             "id": row.id,
@@ -274,12 +274,14 @@ def cps_retry_request_allowed(
     decision_status: str,
     latest_review_outcome: Optional[str],
     has_encrypted_snapshot: bool,
+    has_active_attempt: bool = False,
 ) -> bool:
     """仅允许 unknown 且最近一次人工结论为确认未送达、并有完整加密目标快照的决策申请补发。"""
     return (
         decision_status == "unknown"
         and latest_review_outcome == "confirmed_not_delivered"
         and has_encrypted_snapshot
+        and not has_active_attempt
     )
 
 
