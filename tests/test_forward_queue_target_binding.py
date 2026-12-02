@@ -28,6 +28,11 @@ class _FakeDB:
     async def delete(self, value): self.deleted.append(value)
     async def commit(self): self.committed = True
     async def rollback(self): pass
+    async def get(self, model, key):
+        return SimpleNamespace(
+            id=key, forward_status="pending", advertiser_id=7, publisher_id=31,
+            platform="test", conversion_id="conv-10", event_name="purchase",
+        )
 
 
 def _install_owned_lease_stubs(monkeypatch, task):
@@ -43,7 +48,7 @@ def _install_owned_lease_stubs(monkeypatch, task):
 
 @pytest.mark.asyncio
 async def test_publisher_worker_passes_persisted_target_not_click_inference(monkeypatch):
-    conversion = SimpleNamespace(id=10, click_id=None)
+    conversion = SimpleNamespace(id=10, click_id=None, advertiser_id=7, platform="test", conversion_id="conv-10", event_name="purchase")
     task = SimpleNamespace(id=20, conversion_id=10, publisher_id=31, product_id=None, cps_decision_id=444, retry_count=0, lease_token="a" * 32)
     db = _FakeDB(conversion, SimpleNamespace(id=100, success=False))
     _install_owned_lease_stubs(monkeypatch, task)
@@ -204,3 +209,32 @@ async def test_retry_queue_does_not_persist_expanded_request_pii(monkeypatch):
         assert task.conversion_id == conversion.id
     assert db.added[0].publisher_id == 31
     assert db.added[1].product_id == 41
+
+
+@pytest.mark.asyncio
+async def test_unknown_cps_decision_is_blocked_before_any_http_request(monkeypatch):
+    conversion = SimpleNamespace(
+        id=10, click_id=None, advertiser_id=7, platform="test",
+        conversion_id="conv-10", event_name="purchase",
+    )
+    task = SimpleNamespace(
+        id=21, conversion_id=10, publisher_id=31, product_id=None,
+        cps_decision_id=445, retry_count=0, lease_token="e" * 32,
+    )
+    db = _FakeDB(conversion, SimpleNamespace(id=100, success=False))
+    async def unknown_decision(model, key):
+        return SimpleNamespace(
+            id=key, forward_status="unknown", advertiser_id=7, publisher_id=31,
+            platform="test", conversion_id="conv-10", event_name="purchase",
+        )
+    db.get = unknown_decision
+    _install_owned_lease_stubs(monkeypatch, task)
+
+    async def forbidden_forward(*args, **kwargs):
+        raise AssertionError("unknown CPS decision must never reach the downstream HTTP client")
+
+    monkeypatch.setattr(PostbackForwarder, "forward_to_publisher", forbidden_forward)
+    await forward_tasks.process_single_task(db, task)
+
+    assert db.deleted == [task]
+    assert db.committed is True
