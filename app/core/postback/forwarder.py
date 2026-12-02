@@ -16,6 +16,7 @@ import logging
 import json
 from typing import Dict, Any, Optional
 from datetime import datetime
+from urllib.parse import urlsplit, urlunsplit
 from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,10 @@ from app.core.utils import get_app_now_naive
 from app.core.third_party_currency import resolve_currency
 from app.services.telegram_notification_service import TelegramNotificationService
 from app.services.cps_target_snapshot import decrypt_target_snapshot
+from app.services.cps_postback_credentials import (
+    cps_postback_credential_fingerprint,
+    resolve_cps_postback_auth_headers,
+)
 from app.services.cps_forwarding import (
     cps_decision_matches_conversion,
     cps_decision_allows_delivery,
@@ -86,6 +91,23 @@ def _cps_target_fingerprint_matches(decision, publisher) -> bool:
         return False
     actual = cps_publisher_target_fingerprint(publisher, version=version)
     return bool(expected and actual and expected == actual)
+
+
+def _redact_cps_target_url_for_log(url: Optional[str]) -> str:
+    """CPS 日志保留目标主机/路径和参数名，不保存 URL userinfo 或 query 值。"""
+    if not url:
+        return ""
+    try:
+        parsed = urlsplit(str(url))
+        hostname = parsed.hostname or ""
+        if ":" in hostname and not hostname.startswith("["):
+            hostname = f"[{hostname}]"
+        if parsed.port:
+            hostname = f"{hostname}:{parsed.port}"
+        # 路径和查询值都可能携带 token、click_id 或个人数据；日志只保留 scheme/host。
+        return urlunsplit((parsed.scheme, hostname, "/[REDACTED]", "", ""))
+    except (TypeError, ValueError):
+        return "[REDACTED_CPS_TARGET_URL]"
 
 
 def _safe_forward_log_request_summary(payload: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -242,6 +264,8 @@ class PostbackForwarder:
         
         # CPS 决策按事件和目标 Publisher 绑定；重试/手动补发必须复用已保存快照。
         cps_decision = None
+        cps_auth_headers = None
+        cps_auth_expected_origin = None
         if cps_decision_id is not None:
             cps_decision = await db.get(CPSForwardDecision, cps_decision_id)
             decision_advertiser_id = (
@@ -338,9 +362,26 @@ class PostbackForwarder:
                         raise ValueError("CPS encrypted target snapshot config version mismatch")
                     if target_snapshot.get("parameter_template_version") != "publisher-postback-v1":
                         raise ValueError("unsupported CPS parameter template version")
-                    # 当前模型尚无认证凭据注入器；遇到引用必须停车，禁止静默忽略认证配置。
-                    if target_snapshot.get("auth_credential_ref") or target_snapshot.get("auth_credential_version"):
-                        raise ValueError("CPS auth credential reference is not supported by this worker")
+                    auth_ref = str(target_snapshot.get("auth_credential_ref") or "")
+                    auth_version = str(target_snapshot.get("auth_credential_version") or "")
+                    expected_auth_fingerprint = str(target_snapshot.get("auth_credential_fingerprint") or "")
+                    if bool(auth_ref) != bool(auth_version):
+                        raise ValueError("CPS auth credential reference/version mismatch")
+                    if auth_ref:
+                        frozen_url = urlsplit(str(target_snapshot.get("url") or ""))
+                        if frozen_url.scheme.lower() != "https" or frozen_url.username or frozen_url.password:
+                            raise ValueError("CPS authenticated target must use HTTPS without URL userinfo")
+                        cps_auth_expected_origin = (
+                            frozen_url.scheme.lower(),
+                            (frozen_url.hostname or "").lower(),
+                            frozen_url.port,
+                        )
+                        cps_auth_headers = resolve_cps_postback_auth_headers(auth_ref, auth_version)
+                        actual_auth_fingerprint = cps_postback_credential_fingerprint(cps_auth_headers)
+                        if not expected_auth_fingerprint or actual_auth_fingerprint != expected_auth_fingerprint:
+                            raise ValueError("CPS auth credential version fingerprint mismatch")
+                    elif expected_auth_fingerprint:
+                        raise ValueError("CPS auth credential fingerprint has no reference")
                     # 不复制/修改 SQLAlchemy ORM 实体，避免浅拷贝共享 ORM state 导致快照值污染持久化配置。
                     publisher = SimpleNamespace(
                         publisher_name=publisher.publisher_name,
@@ -491,12 +532,30 @@ class PostbackForwarder:
             await db.commit()
             await db.refresh(cps_decision)
 
+        # 认证 Header 仅允许发送到 HTTPS 原始目标；不跟随重定向，避免跨主机泄漏凭据。
+        if cps_auth_headers:
+            final_target = urlsplit(final_url)
+            final_origin = (
+                final_target.scheme.lower(),
+                (final_target.hostname or "").lower(),
+                final_target.port,
+            )
+            if (
+                final_origin != cps_auth_expected_origin
+                or final_target.scheme.lower() != "https"
+                or final_target.username
+                or final_target.password
+            ):
+                raise RuntimeError("CPS authenticated Postback origin changed after placeholder resolution")
+
         # 发送 HTTP 请求
         success, status_code, response_content = await HttpClient.send_request(
             url=final_url,
             method=method,
             params=request_params,
-            json_data=json_data
+            json_data=json_data,
+            headers=cps_auth_headers,
+            allow_redirects=not bool(cps_auth_headers),
         )
         
         # 详细日志：请求结果
@@ -525,7 +584,7 @@ class PostbackForwarder:
             product_id=conversion.product_id,  # 产品 ID
             publisher_id=publisher_id,  # 渠道 ID
             # 仅保存配置模板；实际 URL 可能已展开 click_id/email 等个人数据。
-            downstream_url=base_url,
+            downstream_url=_redact_cps_target_url_for_log(base_url) if cps_decision else base_url,
             request_method=method,
             # 请求值和响应正文可能回显个人信息，转发日志仅保留字段数量。
             request_data=_safe_forward_log_request_summary(json_data),

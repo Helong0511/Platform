@@ -5,9 +5,15 @@ import base64
 import json
 import os
 import secrets
+from urllib.parse import urlsplit
 from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from app.services.cps_postback_credentials import (
+    cps_postback_credential_fingerprint,
+    resolve_cps_postback_auth_headers,
+)
 
 
 _KEY_ENV = "CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY"
@@ -51,6 +57,17 @@ def encrypt_target_snapshot(publisher: Any, target_fingerprint: str, idempotency
     if material is None or not idempotency_key:
         return None
     key, version = material
+    auth_ref = str(getattr(publisher, "postback_auth_credential_ref", None) or "")
+    auth_version = str(getattr(publisher, "postback_auth_credential_version", None) or "")
+    if bool(auth_ref) != bool(auth_version):
+        return None
+    auth_fingerprint = ""
+    if auth_ref:
+        try:
+            auth_headers = resolve_cps_postback_auth_headers(auth_ref, auth_version)
+            auth_fingerprint = cps_postback_credential_fingerprint(auth_headers)
+        except ValueError:
+            return None
     snapshot = {
         "schema_version": 1,
         "target_config_version": str(target_fingerprint),
@@ -58,12 +75,17 @@ def encrypt_target_snapshot(publisher: Any, target_fingerprint: str, idempotency
         "url": str(getattr(publisher, "postback_url", None) or ""),
         "method": str(getattr(publisher, "postback_method", None) or "GET").upper(),
         "success_check": str(getattr(publisher, "postback_success_check", None) or ""),
-        "auth_credential_ref": str(getattr(publisher, "postback_auth_credential_ref", None) or ""),
-        "auth_credential_version": str(getattr(publisher, "postback_auth_credential_version", None) or ""),
+        "auth_credential_ref": auth_ref,
+        "auth_credential_version": auth_version,
+        "auth_credential_fingerprint": auth_fingerprint,
         "parameter_template_version": str(getattr(publisher, "postback_parameter_template_version", None) or "publisher-postback-v1"),
     }
     if not snapshot["url"] or snapshot["method"] not in {"GET", "POST"}:
         return None
+    if auth_ref:
+        parsed_target = urlsplit(snapshot["url"])
+        if parsed_target.scheme.lower() != "https" or parsed_target.username or parsed_target.password:
+            return None
     plaintext = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     nonce = secrets.token_bytes(12)
     aad = _AAD_PREFIX + idempotency_key.encode("ascii")

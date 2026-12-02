@@ -76,6 +76,7 @@ class HttpClient:
         params: Optional[Dict[str, Any]] = None,
         json_data: Optional[Dict[str, Any]] = None,
         headers: Optional[Dict[str, str]] = None,
+        allow_redirects: bool = True,
     ) -> Tuple[bool, int, str]:
         """
         发送 HTTP 请求。
@@ -95,7 +96,7 @@ class HttpClient:
                     HttpClient.DEFAULT_TIMEOUT,
                     connect=HttpClient.CONNECT_TIMEOUT,
                 ),
-                follow_redirects=True,
+                follow_redirects=allow_redirects,
                 max_redirects=HttpClient.MAX_REDIRECTS,
                 trust_env=False,
             ) as client:
@@ -118,7 +119,7 @@ class HttpClient:
                 else:  # 前置白名单校验保证不可达
                     raise AssertionError("未处理的 Postback HTTP 方法")
 
-                success = 200 <= response.status_code < 400
+                success = 200 <= response.status_code < (400 if allow_redirects else 300)
                 content = response.text
 
                 logger.info(
