@@ -58,3 +58,24 @@ def cps_retry_attempt_matches_decision(attempt, decision, latest_review) -> bool
     ):
         return False
     return True
+
+
+
+def cps_retry_review_resolution(attempt_status: str, outcome: str) -> tuple[str, str]:
+    """人工核对结果对历史 attempt/outbox 的收敛状态。"""
+    if attempt_status not in {"awaiting_approval", "approved", "unknown"}:
+        raise ValueError("CPS retry attempt is not reviewable")
+    if outcome == "confirmed_delivered":
+        next_attempt = "sent" if attempt_status == "unknown" else "rejected"
+    elif outcome == "confirmed_not_delivered":
+        next_attempt = "failed"
+    elif outcome == "inconclusive":
+        next_attempt = "unknown"
+    else:
+        raise ValueError("unsupported CPS review outcome")
+
+    if next_attempt == "sent":
+        return next_attempt, "sent"
+    if next_attempt in {"failed", "rejected"}:
+        return next_attempt, "failed"
+    return next_attempt, "unknown"
