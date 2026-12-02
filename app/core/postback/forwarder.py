@@ -420,7 +420,9 @@ class PostbackForwarder:
             f"publisher_id={publisher_id}, success={final_success}"
         )
 
-        if not final_success:
+        if not final_success and cps_decision is None:
+            # 普通 Publisher 沿用既有自动重试；CPS 在目标配置快照和受控补发完成前禁止自动重试。
+            # 即使收到 4xx，也不能仅凭 HTTP 状态推断业务副作用绝未发生。
             await PostbackForwarder._enqueue_publisher_forward_retry(
                 db=db,
                 conversion=conversion,
@@ -429,7 +431,13 @@ class PostbackForwarder:
                 method=method,
                 params=params,
                 json_data=json_data if method.upper() == "POST" else None,
-                cps_decision_id=cps_decision.id if cps_decision else None,
+            )
+        elif not final_success and cps_decision is not None:
+            logger.critical(
+                "CPS 下游回传失败，已停车且不自动重发：conversion_id=%s publisher_id=%s decision_id=%s",
+                conversion.id,
+                publisher_id,
+                cps_decision.id,
             )
         
         # ========== 第 7 步：发送通知（失败和成功时） ==========
