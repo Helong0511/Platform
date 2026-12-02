@@ -8,6 +8,8 @@ def cps_retry_attempt_matches_decision(attempt, decision, latest_review) -> bool
     """校验双人审批、最近未送达证据、加密目标快照及财务载荷仍完全一致。"""
     if attempt is None or decision is None or latest_review is None:
         return False
+    if getattr(attempt, "decision_id", None) != getattr(decision, "id", None):
+        return False
     if getattr(attempt, "status", None) != "approved":
         return False
     if getattr(decision, "decision", None) != "forward":
@@ -36,6 +38,8 @@ def cps_retry_attempt_matches_decision(attempt, decision, latest_review) -> bool
         return False
     try:
         snapshot = json.loads(getattr(decision, "rule_snapshot", None) or "{}")
+        if not isinstance(snapshot, dict):
+            return False
         target_fingerprint = str(snapshot.get("publisher_target_fingerprint") or "")
         config_version = int(snapshot.get("publisher_target_config_version") or 0)
     except (TypeError, ValueError):
