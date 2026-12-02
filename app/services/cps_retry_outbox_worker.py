@@ -32,11 +32,12 @@ CPS_RETRY_OUTBOX_LEASE_SECONDS = 120
 CPS_RETRY_OUTBOX_RECOVERY_BATCH_SIZE = 100
 CPS_RETRY_OUTBOX_DEFAULT_BATCH_SIZE = 1
 CPS_RETRY_OUTBOX_MAX_BATCH_SIZE = 5
+_PROCESS_WORKER_NONCE = secrets.token_hex(8)
 
 
 def _worker_lease_owner() -> str:
     configured = os.getenv("CPS_CONTROLLED_RETRY_WORKER_ID", "").strip()
-    candidate = configured or f"worker-{os.getpid()}"
+    candidate = configured or f"worker-{os.getpid()}-{_PROCESS_WORKER_NONCE}"
     if not (1 <= len(candidate) <= 128) or any(ord(ch) < 33 or ord(ch) > 126 for ch in candidate):
         candidate = f"worker-{os.getpid()}"
     return candidate
@@ -118,6 +119,7 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
                     func.length(CPSForwardRetryOutbox.lease_token) != 32,
                     CPSForwardRetryOutbox.lease_owner.is_(None),
                     CPSForwardRetryOutbox.fencing_epoch <= 0,
+                    CPSForwardRetryOutbox.heartbeat_at.is_(None),
                     CPSForwardRetryOutbox.lease_expires_at.is_(None),
                     CPSForwardRetryOutbox.lease_expires_at <= get_app_now_sql_expression(),
                     CPSForwardRetryOutbox.dispatch_deadline_at.is_(None),
