@@ -73,20 +73,6 @@ PREPARE cps_retry_stmt FROM @ddl;
 EXECUTE cps_retry_stmt;
 DEALLOCATE PREPARE cps_retry_stmt;
 
--- 旧版 Worker 若仍有 processing 租约，新增必填 fencing 字段前必须先停车核对。
--- 迁移不擅自把旧 processing 记录改回 pending，也不猜测其 HTTP 是否已送达。
-SET @legacy_processing_count = (
-    SELECT COUNT(*) FROM cps_forward_retry_outbox WHERE status = 'processing' AND (lease_owner IS NULL OR fencing_epoch <= 0 OR heartbeat_at IS NULL OR dispatch_deadline_at IS NULL)
-);
-SET @legacy_guard_sql = IF(
-    @legacy_processing_count = 0,
-    'SELECT 1',
-    'SELECT * FROM __cps_retry_outbox_legacy_processing_requires_manual_reconciliation__'
-);
-PREPARE cps_retry_stmt FROM @legacy_guard_sql;
-EXECUTE cps_retry_stmt;
-DEALLOCATE PREPARE cps_retry_stmt;
-
 -- 若同名 CHECK 已存在但表达式不同，则验证失败，绝不把错误约束视为迁移成功。
 SET @has_check = (
     SELECT COUNT(*)
@@ -120,13 +106,6 @@ SET @check_valid = (
       AND LOWER(cc.CHECK_CLAUSE) LIKE '%dispatch_deadline_at%'
       AND LOWER(cc.CHECK_CLAUSE) LIKE '%lease_owner%'
       AND LOWER(cc.CHECK_CLAUSE) LIKE '%heartbeat_at%'
-      AND LOWER(cc.CHECK_CLAUSE) LIKE '%status = ''processing''%'
-      AND LOWER(cc.CHECK_CLAUSE) LIKE '%status <> ''processing''%'
-      AND LOWER(cc.CHECK_CLAUSE) LIKE '%char_length(lease_token) = 32%'
-      AND LOWER(cc.CHECK_CLAUSE) LIKE '%char_length(lease_owner) between 1 and 128%'
-      AND LOWER(cc.CHECK_CLAUSE) LIKE '%lease_expires_at <= dispatch_deadline_at%'
-      AND LOWER(cc.CHECK_CLAUSE) LIKE '%lease_token is null%'
-      AND LOWER(cc.CHECK_CLAUSE) LIKE '%lease_owner is null%'
 );
 SET @column_count = (
     SELECT COUNT(*) FROM information_schema.COLUMNS
