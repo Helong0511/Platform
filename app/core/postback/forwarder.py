@@ -16,6 +16,7 @@ import logging
 import json
 from typing import Dict, Any, Optional
 from datetime import datetime
+from urllib.parse import urlsplit
 from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -349,6 +350,9 @@ class PostbackForwarder:
                     if bool(auth_ref) != bool(auth_version):
                         raise ValueError("CPS auth credential reference/version mismatch")
                     if auth_ref:
+                        frozen_url = urlsplit(str(target_snapshot.get("url") or ""))
+                        if frozen_url.scheme.lower() != "https" or frozen_url.username or frozen_url.password:
+                            raise ValueError("CPS authenticated target must use HTTPS without URL userinfo")
                         cps_auth_headers = resolve_cps_postback_auth_headers(auth_ref, auth_version)
                         actual_auth_fingerprint = cps_postback_credential_fingerprint(cps_auth_headers)
                         if not expected_auth_fingerprint or actual_auth_fingerprint != expected_auth_fingerprint:
@@ -504,6 +508,10 @@ class PostbackForwarder:
             cps_decision.updated_at = get_app_now_naive()
             await db.commit()
             await db.refresh(cps_decision)
+
+        # 认证 Header 仅允许发送到 HTTPS 原始目标；不跟随重定向，避免跨主机泄漏凭据。
+        if cps_auth_headers and urlsplit(final_url).scheme.lower() != "https":
+            raise RuntimeError("CPS authenticated Postback target is not HTTPS")
 
         # 发送 HTTP 请求
         success, status_code, response_content = await HttpClient.send_request(
