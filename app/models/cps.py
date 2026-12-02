@@ -127,7 +127,7 @@ class CPSForwardRetryAttempt(Base):
 
 
 class CPSForwardRetryOutbox(Base):
-    """双人审批通过后写入的独立补发 Outbox；当前没有发送 Worker。"""
+    """双人审批通过后写入的独立补发 Outbox；租约通过 token、owner 和 fencing epoch 进行隔离。"""
     __tablename__ = "cps_forward_retry_outbox"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
