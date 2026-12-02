@@ -58,7 +58,7 @@ def _credential_file_path() -> Path:
         if resolved != normalized:
             raise ValueError("CPS postback credential store path contains symlinks")
         info = resolved.stat()
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise ValueError("CPS postback credential store is unavailable") from exc
     if not stat.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size > _MAX_FILE_BYTES:
         raise ValueError("CPS postback credential store file is invalid")
@@ -69,6 +69,34 @@ def _credential_file_path() -> Path:
     return resolved
 
 
+
+
+def _read_credential_document(path: Path) -> dict[str, Any]:
+    """以 no-follow 文件描述符读取，避免 stat/read 之间的符号链接替换竞态。"""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(str(path), flags)
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size > _MAX_FILE_BYTES:
+                raise ValueError("CPS postback credential store file is invalid")
+            if os.name != "nt":
+                mode = stat.S_IMODE(info.st_mode)
+                if mode & 0o077 or not mode & 0o400:
+                    raise ValueError("CPS postback credential store permissions must be owner-only")
+            raw = stream.read(_MAX_FILE_BYTES + 1)
+    except OSError as exc:
+        raise ValueError("CPS postback credential store cannot be opened safely") from exc
+    if len(raw) > _MAX_FILE_BYTES:
+        raise ValueError("CPS postback credential store file is too large")
+    try:
+        document = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
+    except (UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ValueError("CPS postback credential store cannot be parsed") from exc
+    if not isinstance(document, dict):
+        raise ValueError("CPS postback credential store schema is invalid")
+    return document
+
 def resolve_cps_postback_auth_headers(credential_ref: str, credential_version: str) -> dict[str, str]:
     """按不可变引用/版本解析 HTTP Header；不支持 URL query 或明文回退。"""
     ref = str(credential_ref or "").strip()
@@ -77,13 +105,7 @@ def resolve_cps_postback_auth_headers(credential_ref: str, credential_version: s
         raise ValueError("CPS postback credential reference/version is invalid")
 
     path = _credential_file_path()
-    try:
-        raw = path.read_text(encoding="utf-8")
-        document = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
-    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
-        raise ValueError("CPS postback credential store cannot be parsed") from exc
-    if not isinstance(document, dict):
-        raise ValueError("CPS postback credential store schema is invalid")
+    document = _read_credential_document(path)
 
     ref_entry = document.get(ref)
     if not isinstance(ref_entry, dict):
