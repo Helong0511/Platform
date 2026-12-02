@@ -20,7 +20,7 @@
 ## 后续 Worker 必须满足
 
 1. 原子领取时锁定 Outbox 行，校验 attempt 仍为 approved、decision 仍为 unknown、最新人工证据仍为 confirmed_not_delivered。
-2. 领取成功时在锁定的数据库事务中递增 `fencing_epoch`，生成新 token/owner，并用数据库时钟设置 expiry、heartbeat、deadline。当前 Worker 不延长租约；固定 120 秒硬截止，超时停车 unknown。
+2. 领取成功时在锁定的数据库事务中递增 `fencing_epoch`，生成新 token/owner，并用数据库时钟设置 expiry、heartbeat、deadline。当前 Worker 不延长租约；固定 120 秒硬截止，超时停车 unknown。迁移前必须停用旧 Worker 并清空/核对旧 processing 状态。
 3. 发送前校验、Forwarder 的 HTTP 边界校验和结果回写都必须同时匹配 outbox id、token、owner、epoch、processing 状态及未过期租约。当前不支持 heartbeat 延长租约。
 4. 任何旧 Worker 的迟到回写必须因 token/epoch 不匹配而影响 0 行。
 5. 租约到期只能表示 Worker 失去所有权，不能证明下游未收到请求。若 HTTP 发送可能已发生，必须转入 unknown 并人工核对，禁止自动再次发送。
