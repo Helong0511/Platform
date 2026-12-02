@@ -1,5 +1,5 @@
 """CPS unknown 投递结果人工核对 API（仅管理员）。"""
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -16,7 +16,7 @@ router = APIRouter(dependencies=[Depends(require_admin)])
 class CPSReviewRequest(BaseModel):
     outcome: Literal["confirmed_delivered", "confirmed_not_delivered", "inconclusive"]
     reason: str = Field(min_length=5, max_length=1000)
-    evidence_reference: Optional[str] = Field(default=None, max_length=500)
+    evidence_reference: str = Field(min_length=8, max_length=500)
 
 
 @router.get("/unknown-decisions")
@@ -81,8 +81,7 @@ async def review_unknown_decision(
         actor_user_id=current_user.id,
         outcome=payload.outcome,
         reason=payload.reason.strip(),
-        evidence_reference=(payload.evidence_reference.strip() or None)
-        if payload.evidence_reference else None,
+        evidence_reference=payload.evidence_reference.strip(),
     )
     if payload.outcome == "confirmed_delivered":
         decision.forward_status = "sent"
