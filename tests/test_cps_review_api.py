@@ -1,7 +1,11 @@
 import pytest
 from pydantic import ValidationError
 
-from app.api_v1.cps_review import CPSReviewRequest, cps_manual_review_next_status
+from app.api_v1.cps_review import (
+    CPSReviewRequest,
+    _positive_publisher_config_version,
+    cps_manual_review_next_status,
+)
 
 
 @pytest.mark.parametrize(
@@ -51,3 +55,28 @@ def test_cps_manual_review_rejects_already_resolved_decisions():
         cps_manual_review_next_status("sent", "confirmed_delivered")
     with pytest.raises(ValueError):
         cps_manual_review_next_status("failed", "confirmed_not_delivered")
+
+
+@pytest.mark.parametrize("value, expected", [
+    (1, 1),
+    ("2", 2),
+    (0, None),
+    (-1, None),
+    ("", None),
+    ("not-a-version", None),
+    ("1.5", None),
+    (1.5, None),
+    (1.0, None),
+    (" 1 ", None),
+    (None, None),
+    (True, None),
+    (False, None),
+])
+def test_publisher_config_version_parser_fails_closed(value, expected):
+    assert _positive_publisher_config_version(
+        {"publisher_target_config_version": value}
+    ) == expected
+
+
+def test_publisher_config_version_parser_rejects_missing_value():
+    assert _positive_publisher_config_version({}) is None

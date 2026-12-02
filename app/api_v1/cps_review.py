@@ -210,6 +210,23 @@ def cps_retry_approval_allowed(
     )
 
 
+def _positive_publisher_config_version(snapshot: dict) -> Optional[int]:
+    """解析冻结的 Publisher 配置版本；损坏/非正数一律返回 None，避免 500 或错误放行。"""
+    value = snapshot.get("publisher_target_config_version")
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        version = value
+    elif isinstance(value, str) and value.isascii() and value.isdecimal():
+        try:
+            version = int(value)
+        except (ValueError, OverflowError):
+            return None
+    else:
+        return None
+    return version if version > 0 else None
+
+
 async def _latest_cps_review(db: AsyncSession, decision_id: int):
     result = await db.execute(
         select(CPSForwardReviewAudit)
@@ -281,8 +298,8 @@ async def request_cps_retry_attempt(
     except (TypeError, ValueError):
         rule_snapshot = {}
     target_fingerprint = str(rule_snapshot.get("publisher_target_fingerprint") or "")
-    publisher_config_version = int(rule_snapshot.get("publisher_target_config_version") or 0)
-    if len(target_fingerprint) != 64 or publisher_config_version < 1:
+    publisher_config_version = _positive_publisher_config_version(rule_snapshot)
+    if len(target_fingerprint) != 64 or publisher_config_version is None:
         raise HTTPException(status_code=409, detail="决策缺少有效的目标指纹或配置版本，禁止补发申请")
 
     active_result = await db.execute(
@@ -374,7 +391,8 @@ async def approve_cps_retry_attempt(
         and attempt.target_snapshot_ciphertext == decision.target_snapshot_ciphertext
         and attempt.target_snapshot_key_version == decision.target_snapshot_key_version
         and attempt.target_fingerprint == str(snapshot.get("publisher_target_fingerprint") or "")
-        and attempt.publisher_config_version == int(snapshot.get("publisher_target_config_version") or 0)
+        and _positive_publisher_config_version(snapshot) is not None
+        and attempt.publisher_config_version == _positive_publisher_config_version(snapshot)
         and attempt.final_amount == decision.final_amount
         and attempt.currency == decision.currency
         and latest_review is not None
