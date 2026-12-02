@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import require_admin
 from app.core.utils import get_app_now_naive, parse_date_to_app_timezone
+from app.services.cps_retry_approval import cps_retry_review_resolution
 from app.models.models import (
     CPSForwardDecision, CPSForwardReviewAudit, CPSForwardRetryAttempt,
     CPSForwardRetryOutbox, CPSForwardRetryAudit, User,
@@ -152,23 +153,11 @@ async def review_unknown_decision(
             .where(CPSForwardRetryOutbox.attempt_id == retry_attempt.id)
             .with_for_update()
         )
-        if payload.outcome == "confirmed_delivered":
-            if retry_attempt.status == "unknown":
-                retry_attempt.status = "sent"
-                if retry_outbox is not None:
-                    retry_outbox.status = "sent"
-            else:
-                retry_attempt.status = "rejected"
-                if retry_outbox is not None:
-                    retry_outbox.status = "failed"
-        elif payload.outcome == "confirmed_not_delivered":
-            retry_attempt.status = "failed"
-            if retry_outbox is not None:
-                retry_outbox.status = "failed"
-        else:
-            retry_attempt.status = "unknown"
-            if retry_outbox is not None:
-                retry_outbox.status = "unknown"
+        retry_attempt.status, next_outbox_status = cps_retry_review_resolution(
+            retry_attempt.status, payload.outcome
+        )
+        if retry_outbox is not None:
+            retry_outbox.status = next_outbox_status
         if retry_outbox is not None:
             retry_outbox.lease_token = None
             retry_outbox.lease_expires_at = None
