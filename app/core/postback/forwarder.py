@@ -332,7 +332,10 @@ class PostbackForwarder:
                     )
                     decision_fingerprint = str(decision_snapshot.get("publisher_target_fingerprint") or "")
                     if target_snapshot.get("target_config_version") != decision_fingerprint:
-                        raise ValueError("CPS encrypted target snapshot version mismatch")
+                        raise ValueError("CPS encrypted target snapshot fingerprint mismatch")
+                    expected_config_version = int(decision_snapshot.get("publisher_target_config_version") or 0)
+                    if expected_config_version < 1 or int(target_snapshot.get("publisher_config_version") or 0) != expected_config_version:
+                        raise ValueError("CPS encrypted target snapshot config version mismatch")
                     if target_snapshot.get("parameter_template_version") != "publisher-postback-v1":
                         raise ValueError("unsupported CPS parameter template version")
                     # 当前模型尚无认证凭据注入器；遇到引用必须停车，禁止静默忽略认证配置。
