@@ -201,6 +201,8 @@ class PostbackForwarder:
         cps_decision_id: Optional[int] = None,
         cps_retry_attempt_id: Optional[int] = None,
         cps_retry_lease_token: Optional[str] = None,
+        cps_retry_lease_owner: Optional[str] = None,
+        cps_retry_fencing_epoch: Optional[int] = None,
     ) -> Optional[PostbackForwardLog]:
         """
         将转化数据转发给渠道（Publisher）的 Postback URL
@@ -214,7 +216,7 @@ class PostbackForwarder:
             None：未找到有效渠道或渠道未配置/未启用，未发送请求；
             PostbackForwardLog：已尝试发送并持久化真实下游结果。
         """
-        if (cps_retry_attempt_id is not None or cps_retry_lease_token is not None) and cps_decision_id is None:
+        if (cps_retry_attempt_id is not None or cps_retry_lease_token is not None or cps_retry_lease_owner is not None or cps_retry_fencing_epoch is not None) and cps_decision_id is None:
             raise RuntimeError("CPS 受控补发必须绑定原始 decision ID")
 
         logger.info(f"开始转发 Postback 到渠道：conversion_id={conversion.id}")
@@ -311,6 +313,9 @@ class PostbackForwarder:
                 if (
                     cps_retry_attempt_id is None
                     or cps_retry_lease_token is None
+                    or cps_retry_lease_owner is None
+                    or cps_retry_fencing_epoch is None
+                    or int(cps_retry_fencing_epoch) < 1
                     or not cps_decision_requires_manual_review(cps_decision)
                     or len(cps_retry_lease_token) != 32
                 ):
@@ -333,7 +338,10 @@ class PostbackForwarder:
                         CPSForwardRetryOutbox.attempt_id == cps_retry_attempt_id,
                         CPSForwardRetryOutbox.status == "processing",
                         CPSForwardRetryOutbox.lease_token == cps_retry_lease_token,
+                        CPSForwardRetryOutbox.lease_owner == cps_retry_lease_owner,
+                        CPSForwardRetryOutbox.fencing_epoch == cps_retry_fencing_epoch,
                         CPSForwardRetryOutbox.lease_expires_at > get_app_now_sql_expression(),
+                        CPSForwardRetryOutbox.dispatch_deadline_at > get_app_now_sql_expression(),
                     )
                     .with_for_update()
                     .execution_options(populate_existing=True)
