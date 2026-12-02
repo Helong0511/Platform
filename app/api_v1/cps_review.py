@@ -130,9 +130,9 @@ async def review_unknown_decision(
         "success": True,
         "data": {
             "audit_id": audit.id,
-            "decision_id": decision.id,
+            "decision_id": decision_id,
             "outcome": audit.outcome,
-            "forward_status": decision.forward_status,
+            "forward_status": next_status,
             "created_at": audit.created_at.isoformat() if audit.created_at else None,
         },
     }
