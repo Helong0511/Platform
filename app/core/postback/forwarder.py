@@ -37,6 +37,7 @@ from app.services.cps_forwarding import (
     cps_decision_requires_manual_review,
     cps_delivery_result_status,
     cps_publisher_target_fingerprint,
+    cps_conversion_source_fingerprint,
 )
 from app.core.url.url_params_util import (
     build_click_association_payload,
@@ -259,6 +260,25 @@ class PostbackForwarder:
         # CPS 必须绕过缓存读取最新目标配置，避免缓存旧值掩盖下游配置轮换。
         if cps_decision is not None:
             publisher = await db.get(Publisher, publisher_id, populate_existing=True)
+
+        # CPS 转化源字段必须与首次决策摘要一致；历史快照缺失或数据漂移均停车。
+        if cps_decision is not None:
+            try:
+                decision_snapshot = json.loads(cps_decision.rule_snapshot or "{}")
+            except (TypeError, ValueError):
+                decision_snapshot = {}
+            expected_source = str(decision_snapshot.get("conversion_source_fingerprint") or "")
+            actual_source = cps_conversion_source_fingerprint(conversion)
+            if not expected_source or expected_source != actual_source:
+                cps_decision.forward_status = "unknown"
+                cps_decision.updated_at = get_app_now_naive()
+                await db.commit()
+                logger.critical(
+                    "CPS 转化源数据与首次决策摘要不一致或摘要缺失，已在 HTTP 前停车：decision_id=%s publisher_id=%s",
+                    cps_decision.id,
+                    publisher_id,
+                )
+                raise RuntimeError("CPS 转化源数据与首次决策快照不一致，已停车并需人工核对")
 
         # CPS 决策必须绑定首次决策时的下游目标配置指纹；缺失或变化均停车。
         # 旧决策没有该指纹时不猜测目标，避免配置轮换后把历史转化发往新地址。
