@@ -89,3 +89,72 @@ class CPSForwardReviewAudit(Base):
         Index("idx_cps_review_decision_created", "decision_id", "created_at"),
         Index("idx_cps_review_actor_created", "actor_user_id", "created_at"),
     )
+
+
+class CPSForwardRetryAttempt(Base):
+    """unknown 决策的双人审批补发尝试；状态更新与追加审计分离。"""
+    __tablename__ = "cps_forward_retry_attempts"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    decision_id = Column(
+        BigInteger,
+        ForeignKey("cps_forward_decisions.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    attempt_no = Column(Integer, nullable=False)
+    request_key = Column(String(64), nullable=False)
+    requested_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    approved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    status = Column(String(24), nullable=False, default="awaiting_approval", server_default=text("'awaiting_approval'"))
+    reason = Column(String(1000), nullable=False)
+    evidence_reference = Column(String(500), nullable=False)
+    approval_reason = Column(String(1000), nullable=True)
+    approval_evidence_reference = Column(String(500), nullable=True)
+    target_snapshot_digest = Column(String(64), nullable=False)
+    final_amount = Column(Numeric(24, 6), nullable=False)
+    currency = Column(String(10), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=get_app_now_naive)
+    approved_at = Column(DateTime, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("request_key", name="uq_cps_retry_request_key"),
+        UniqueConstraint("decision_id", "attempt_no", name="uq_cps_retry_decision_attempt"),
+        CheckConstraint(
+            "status IN ('awaiting_approval', 'queued', 'sending', 'sent', 'unknown', 'rejected')",
+            name="chk_cps_retry_attempt_status",
+        ),
+        CheckConstraint(
+            "approved_by_user_id IS NULL OR approved_by_user_id <> requested_by_user_id",
+            name="chk_cps_retry_separation_of_duties",
+        ),
+        Index("idx_cps_retry_decision_created", "decision_id", "created_at"),
+        Index("idx_cps_retry_status_created", "status", "created_at"),
+    )
+
+
+class CPSForwardRetryAudit(Base):
+    """CPS 补发申请、审批及执行结果的追加式审计。"""
+    __tablename__ = "cps_forward_retry_audits"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    attempt_id = Column(
+        BigInteger,
+        ForeignKey("cps_forward_retry_attempts.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    action = Column(String(24), nullable=False)
+    reason = Column(String(1000), nullable=False)
+    evidence_reference = Column(String(500), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=get_app_now_naive)
+
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('requested', 'approved', 'rejected', 'started', 'sent', 'unknown')",
+            name="chk_cps_retry_audit_action",
+        ),
+        Index("idx_cps_retry_audit_attempt_created", "attempt_id", "created_at"),
+        Index("idx_cps_retry_audit_actor_created", "actor_user_id", "created_at"),
+    )
