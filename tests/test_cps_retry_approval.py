@@ -12,6 +12,7 @@ def test_retry_request_requires_unknown_confirmed_not_delivered_and_snapshot():
     assert not cps_retry_request_allowed("unknown", "confirmed_delivered", True)
     assert not cps_retry_request_allowed("sent", "confirmed_not_delivered", True)
     assert not cps_retry_request_allowed("unknown", "confirmed_not_delivered", False)
+    assert not cps_retry_request_allowed("unknown", "confirmed_not_delivered", True, has_active_attempt=True)
 
 
 def test_retry_approval_requires_separation_of_duties_and_unchanged_snapshot():
