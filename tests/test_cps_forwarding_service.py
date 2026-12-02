@@ -4,7 +4,10 @@ from types import SimpleNamespace
 import pytest
 
 from app.models.models import CPSForwardDecision, PostbackForwardQueue
-from app.services.cps_forwarding import enqueue_cps_forward_targets
+from app.services.cps_forwarding import (
+    enqueue_cps_forward_targets,
+    cps_publisher_target_fingerprint,
+)
 
 
 class _Result:
@@ -105,6 +108,8 @@ async def test_cps_fans_out_to_each_active_publisher_with_independent_amount_sna
     assert by_publisher[22].final_amount == Decimal("15.000000")
     assert all(row.cps_decision_id is not None for row in queue_rows)
     assert {item.currency_source for item in decisions} == {"upstream_payload"}
+    import json
+    assert all(len(json.loads(item.rule_snapshot)["publisher_target_fingerprint"]) == 64 for item in decisions)
     assert all('"currency_source":"upstream_payload"' in item.rule_snapshot for item in decisions)
 
 
@@ -139,3 +144,23 @@ async def test_cps_configuration_storage_failure_propagates_fail_closed():
     db = _FakeSession([RuntimeError("database unavailable")], {})
     with pytest.raises(RuntimeError):
         await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})
+
+
+def test_cps_publisher_target_fingerprint_changes_when_delivery_configuration_changes():
+    original = _publisher(11)
+    original.postback_success_check = "200"
+    original_fingerprint = cps_publisher_target_fingerprint(original)
+
+    changed_url = _publisher(11)
+    changed_url.postback_success_check = "200"
+    changed_url.postback_url = "https://rotated.example/postback"
+    assert cps_publisher_target_fingerprint(changed_url) != original_fingerprint
+
+    changed_method = _publisher(11)
+    changed_method.postback_success_check = "200"
+    changed_method.postback_method = "POST"
+    assert cps_publisher_target_fingerprint(changed_method) != original_fingerprint
+
+    changed_success_rule = _publisher(11)
+    changed_success_rule.postback_success_check = "success:true"
+    assert cps_publisher_target_fingerprint(changed_success_rule) != original_fingerprint
