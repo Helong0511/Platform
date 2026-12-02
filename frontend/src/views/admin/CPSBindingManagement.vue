@@ -12,13 +12,13 @@
         CPS 仅控制对应下游转发，不修改上游原始回调金额，也不影响 CPL 扣减配置。
       </el-alert>
       <div class="filters">
-        <el-select v-model="filters.advertiser_id" clearable filterable placeholder="全部上游广告主" @change="load">
+        <el-select v-model="filters.advertiser_id" clearable filterable placeholder="全部上游广告主" @change="applyFilters">
           <el-option v-for="item in options.advertisers" :key="item.id" :label="item.name" :value="item.id" />
         </el-select>
-        <el-select v-model="filters.publisher_id" clearable filterable placeholder="全部下游渠道" @change="load">
+        <el-select v-model="filters.publisher_id" clearable filterable placeholder="全部下游渠道" @change="applyFilters">
           <el-option v-for="item in options.publishers" :key="item.id" :label="item.name" :value="item.id" />
         </el-select>
-        <el-select v-model="filters.is_active" clearable placeholder="全部状态" @change="load">
+        <el-select v-model="filters.is_active" clearable placeholder="全部状态" @change="applyFilters">
           <el-option label="启用" :value="true" />
           <el-option label="停用" :value="false" />
         </el-select>
@@ -123,6 +123,11 @@ async function load() {
     loading.value = false;
   }
 }
+function applyFilters() {
+  // 筛选条件改变后回到第一页，避免旧页码超出新结果集而误显示空表。
+  page.value = 1;
+  load();
+}
 async function loadOptions() {
   try {
     const result = unwrap(await getCpsBindingOptions());
@@ -136,8 +141,7 @@ function reset() {
   filters.advertiser_id = undefined;
   filters.publisher_id = undefined;
   filters.is_active = undefined;
-  page.value = 1;
-  load();
+  applyFilters();
 }
 function openCreate() {
   editingId.value = null;
@@ -156,6 +160,7 @@ function openEdit(row) {
   dialogVisible.value = true;
 }
 async function save() {
+  if (saving.value) return;
   if (!editingId.value && (!form.advertiser_id || !form.publisher_id)) {
     ElMessage.warning('请选择上游广告主和下游渠道');
     return;
