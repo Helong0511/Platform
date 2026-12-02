@@ -244,3 +244,29 @@ LIMIT 100;
 - 专用测试 Advertiser/Publisher 的真实下游回调验收。
 
 在上述阻断项解除前，不得将“代码已合并”表述为“已上线”。
+
+
+## 2026-12-02 CPS 双人审批补发 Worker / fencing 新增发布门槛
+
+本次已合并到 main 的 CPS 受控补发相关变更包括：
+- 20261202_cps_zzzz_controlled_retry_approval_outbox：双人审批 attempt/outbox；
+- 20261202_cps_zzzzz_retry_dispatch_audit_actor：系统 Worker 结果追加式审计；
+- 20261202_cps_zzzzz_retry_outbox_fencing：lease_owner、fencing_epoch、heartbeat_at、dispatch_deadline_at 和租约完整性 CHECK。
+
+### 生产迁移前必须执行
+
+1. 保持 CPS_CONTROLLED_RETRY_WORKER_ENABLED 未设置或明确为 false；CPS_CONTROLLED_RETRY_OUTBOX_RECOVERY_ONLY 也保持关闭。
+2. 备份数据库并验证恢复到隔离实例成功。
+3. 只读检查 cps_forward_retry_outbox 是否存在 status='processing'。若存在旧版租约记录，先停止所有相关 Worker，并逐笔核对是否可能已发送；不得直接清空或重新置为 pending。
+4. 执行前两项 CPS retry migration 后再执行 fencing migration；fencing CHECK 会拒绝缺少 owner/epoch/heartbeat/deadline 的旧 processing 行并中止迁移。
+5. 验证 manifest checksum、字段类型、CHECK 实际 enforced 状态及 pending/processing/terminal 状态转换。
+6. 预生产环境先用隔离下游验证申请、双人审批、发送前校验、成功/失败/unknown、过期租约停车及系统审计；不得使用真实财务事件做破坏性测试。
+7. 只有在 conversion/click attribution HMAC 字段覆盖审计、SECRET_KEY 轮换兼容策略、真实下游幂等/对账、密钥文件和备份恢复验收完成后，才可由财务与运维负责人共同批准小流量开启。
+
+### 当前明确不具备生产放量条件的事项
+
+- conversion/click 来源目前通过 HMAC 指纹绑定、金额/币种由决策快照绑定；上线前仍需逐字段验证 URL 占位符、GET/POST 参数覆盖完整，并制定 SECRET_KEY 轮换兼容策略。
+- 真实 MySQL 多 Worker 并发、崩溃、超时、响应成功但 DB commit 失败的故障注入仍需完成。
+- 尚未完成生产密钥/认证凭据配置、真实下游逐笔对账和生产迁移演练。
+
+Worker 生产开关保持关闭；本手册更新不代表生产迁移或上线已执行。

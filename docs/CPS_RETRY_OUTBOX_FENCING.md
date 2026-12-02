@@ -17,16 +17,21 @@
 
 只有 `processing` 行允许持有完整租约；processing 必须同时具备 token、owner、正 epoch、expiry、heartbeat 和 deadline。非 processing 状态必须清空所有租约字段。租约到期时间不得晚于硬截止时间。
 
-## 后续 Worker 必须满足
+## 当前 Worker 实现与剩余验收
 
-1. 原子领取时锁定 Outbox 行，校验 attempt 仍为 approved、decision 仍为 unknown、最新人工证据仍为 confirmed_not_delivered。
-2. 领取成功时在锁定的数据库事务中递增 `fencing_epoch`，生成新 token/owner，并用数据库时钟设置 expiry、heartbeat、deadline。当前 Worker 不延长租约；固定 120 秒硬截止，超时停车 unknown。迁移前必须停用旧 Worker 并清空/核对旧 processing 状态。
-3. 发送前校验、Forwarder 的 HTTP 边界校验和结果回写都必须同时匹配 outbox id、token、owner、epoch、processing 状态及未过期租约。当前不支持 heartbeat 延长租约。
-4. 任何旧 Worker 的迟到回写必须因 token/epoch 不匹配而影响 0 行。
-5. 租约到期只能表示 Worker 失去所有权，不能证明下游未收到请求。若 HTTP 发送可能已发生，必须转入 unknown 并人工核对，禁止自动再次发送。
-6. 发送必须绑定不可变的完整请求快照（包括 URL、方法、参数、点击归因、金额、币种、认证引用和版本）；任一漂移立即 fail-closed。
+1. 当前 Worker 按 decision → attempt → outbox 顺序加锁并领取；校验 attempt 仍为 approved、decision 仍为 unknown、最新人工证据仍为 confirmed_not_delivered。
+2. 领取成功时在锁定的数据库事务中递增 `fencing_epoch`，生成新 token/owner，并用数据库时钟设置 expiry、heartbeat、deadline。当前 Worker 不延长租约；固定 120 秒硬截止（HTTP 客户端总请求时限 60 秒），超时停车 unknown。迁移前必须停用旧 Worker 并核对旧 processing 状态。
+3. 当前发送前校验、Forwarder 的 HTTP 边界校验和结果回写均同时匹配 outbox id、token、owner、epoch、processing 状态、未过期租约及硬截止时间。当前不支持 heartbeat 延长租约。source/click HMAC 当前由 SECRET_KEY 派生，密钥轮换会使旧决策校验失败并 fail-closed；未实现带版本的 HMAC 密钥环前，不得在仍有未终结 CPS 决策时直接轮换 SECRET_KEY。
+4. 任何旧 Worker 的迟到回写因 token/owner/epoch 不匹配或状态已终结而无法完成状态写入。
+5. 当前恢复逻辑在租约/硬截止到期后停车为 unknown（若原决策已持久化 sent，则只修复为 sent）；租约到期不能证明下游未收到请求，禁止自动再次发送。
+6. 现有加密快照冻结目标 URL、HTTP 方法、成功判定、认证引用/版本和参数模板版本；决策 rule_snapshot 另外保存 conversion_source_fingerprint 与 click_association_fingerprint（由 SECRET_KEY 派生 HMAC），金额/币种则由决策金额快照绑定。Forwarder 在 HTTP 前重新计算来源摘要，任何漂移或来源无法唯一还原都会停车 unknown。该机制是完整请求来源的完整性绑定，不保存可独立重建的原始明文 payload；生产验收必须覆盖所有 GET/POST/占位符字段，并在仍有活动 CPS 决策时禁止无兼容方案地轮换 SECRET_KEY。
 7. 不得把 CPS retry Outbox 转入普通 Postback 队列；不得自动把 unknown 改回 pending。
 
 ## 上线门槛
 
-迁移在隔离 MySQL 上通过重复执行、结构检查、CHECK 约束拒绝非法状态、并发领取和旧 Worker 迟到写回测试之前，不得部署到生产。当前 Worker 的数据库锁、token、owner、epoch 和截止时间均在发送边界复核；仍需补齐真实 MySQL 并发/崩溃故障注入、网络超时和提交失败场景的集成验收。真实下游对账、生产密钥配置和人工放量仍是独立验收项。
+- fencing migration 在隔离 MySQL 上通过重复执行、结构检查、CHECK 约束拒绝非法状态。
+- 补齐真实 MySQL 多 Worker 并发 claim、租约到期/旧 Worker 迟到、Worker 崩溃、HTTP 超时、响应成功但数据库提交失败等故障注入。
+- 冻结完整 conversion/click attribution 请求来源；目标/来源字段漂移必须 fail-closed。
+- 完成生产密钥/认证凭据配置、真实下游逐笔对账、备份恢复演练和负责人批准。
+
+当前 PR/CI 通过不代表以上生产验收已经完成。Worker 仍默认关闭，未执行生产迁移或真实下游发送。
