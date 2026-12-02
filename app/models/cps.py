@@ -134,7 +134,11 @@ class CPSForwardRetryOutbox(Base):
     status = Column(String(24), nullable=False, default="pending", server_default=text("'pending'"))
     available_at = Column(DateTime, nullable=False, default=get_app_now_naive)
     lease_token = Column(String(32), nullable=True)
+    lease_owner = Column(String(128, collation="ascii_bin"), nullable=True)
+    fencing_epoch = Column(BigInteger, nullable=False, default=0, server_default=text("0"))
     lease_expires_at = Column(DateTime, nullable=True)
+    heartbeat_at = Column(DateTime, nullable=True)
+    dispatch_deadline_at = Column(DateTime, nullable=True)
     dispatch_count = Column(Integer, nullable=False, default=0, server_default=text("0"))
     created_at = Column(DateTime, nullable=False, default=get_app_now_naive)
     updated_at = Column(DateTime, nullable=False, default=get_app_now_naive, onupdate=get_app_now_naive)
@@ -142,6 +146,15 @@ class CPSForwardRetryOutbox(Base):
     __table_args__ = (
         UniqueConstraint("attempt_id", name="uq_cps_retry_outbox_attempt"),
         CheckConstraint("status IN ('pending', 'processing', 'sent', 'failed', 'unknown')", name="chk_cps_retry_outbox_status"),
+        CheckConstraint(
+            "(status = 'processing' AND lease_token IS NOT NULL AND CHAR_LENGTH(lease_token) = 32 "
+            "AND lease_owner IS NOT NULL AND CHAR_LENGTH(lease_owner) BETWEEN 1 AND 128 "
+            "AND fencing_epoch > 0 AND lease_expires_at IS NOT NULL AND heartbeat_at IS NOT NULL "
+            "AND dispatch_deadline_at IS NOT NULL AND lease_expires_at <= dispatch_deadline_at) "
+            "OR (status <> 'processing' AND lease_token IS NULL AND lease_owner IS NULL "
+            "AND lease_expires_at IS NULL AND heartbeat_at IS NULL AND dispatch_deadline_at IS NULL)",
+            name="chk_cps_retry_outbox_fencing_lease_v1",
+        ),
         Index("idx_cps_retry_outbox_claim", "status", "available_at", "id"),
         Index("idx_cps_retry_outbox_lease", "status", "lease_expires_at"),
     )
