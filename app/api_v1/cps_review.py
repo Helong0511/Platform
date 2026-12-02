@@ -288,7 +288,7 @@ async def request_cps_retry_attempt(
     active_result = await db.execute(
         select(CPSForwardRetryAttempt.id).where(
             CPSForwardRetryAttempt.decision_id == decision_id,
-            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved", "unknown")),
+            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved", "failed", "unknown")),
         ).limit(1)
     )
     if active_result.scalar_one_or_none() is not None:
@@ -369,7 +369,8 @@ async def approve_cps_retry_attempt(
     except (TypeError, ValueError):
         snapshot = {}
     snapshot_matches = (
-        bool(decision.target_snapshot_ciphertext)
+        decision.decision == "forward"
+        and bool(decision.target_snapshot_ciphertext)
         and attempt.target_snapshot_ciphertext == decision.target_snapshot_ciphertext
         and attempt.target_snapshot_key_version == decision.target_snapshot_key_version
         and attempt.target_fingerprint == str(snapshot.get("publisher_target_fingerprint") or "")
@@ -389,6 +390,9 @@ async def approve_cps_retry_attempt(
             status_code=409,
             detail="审批被拒绝：必须由不同管理员审批，且原决策、未送达证据和冻结快照均须保持一致",
         )
+
+    if not payload.reason.strip():
+        raise HTTPException(status_code=422, detail="审批理由不能为空")
 
     attempt.status = "approved"
     attempt.approved_by_user_id = current_user.id
@@ -443,4 +447,53 @@ async def list_cps_retry_attempts(
             "created_at": row.created_at.isoformat() if row.created_at else None,
             "approved_at": row.approved_at.isoformat() if row.approved_at else None,
         } for row in rows],
+    }
+
+
+
+def cps_retry_rejection_allowed(requester_id: int, reviewer_id: int, attempt_status: str) -> bool:
+    """拒绝操作同样要求职责分离，且只能处理待审批申请。"""
+    return requester_id != reviewer_id and attempt_status == "awaiting_approval"
+
+
+@router.post("/retry-attempts/{attempt_id}/reject")
+async def reject_cps_retry_attempt(
+    attempt_id: int,
+    payload: CPSRetryApproval,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """由另一名管理员拒绝补发申请；不创建 Outbox，不改变原 CPS 决策。"""
+    result = await db.execute(
+        select(CPSForwardRetryAttempt)
+        .where(CPSForwardRetryAttempt.id == attempt_id)
+        .with_for_update()
+    )
+    attempt = result.scalar_one_or_none()
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="CPS 补发申请不存在")
+    if not cps_retry_rejection_allowed(
+        attempt.requested_by_user_id, current_user.id, attempt.status
+    ):
+        raise HTTPException(status_code=409, detail="拒绝操作必须由不同管理员执行，且申请仍须处于待审批状态")
+    if not payload.reason.strip():
+        raise HTTPException(status_code=422, detail="拒绝理由不能为空")
+
+    attempt.status = "rejected"
+    attempt.approval_reason = payload.reason.strip()
+    db.add(CPSForwardRetryAudit(
+        attempt_id=attempt.id,
+        actor_user_id=current_user.id,
+        action="rejected",
+        reason=payload.reason.strip(),
+    ))
+    await db.commit()
+    await db.refresh(attempt)
+    return {
+        "success": True,
+        "data": {
+            "attempt_id": attempt.id,
+            "status": attempt.status,
+            "outbox_created": False,
+        },
     }
