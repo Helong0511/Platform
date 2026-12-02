@@ -119,8 +119,9 @@ def test_cps_delivery_result_marks_transport_and_server_errors_unknown():
     assert cps_delivery_result_status(False, 0) == "unknown"
     assert cps_delivery_result_status(False, None) == "unknown"
     assert cps_delivery_result_status(False, 503) == "unknown"
-    assert cps_delivery_result_status(False, 429) == "failed"
-    assert cps_delivery_result_status(False, 400) == "failed"
+    # 4xx 也不能证明业务副作用绝未发生，CPS 必须停车等待人工核对。
+    assert cps_delivery_result_status(False, 429) == "unknown"
+    assert cps_delivery_result_status(False, 400) == "unknown"
 
 
 def test_cps_unknown_decision_requires_manual_review_before_retry():
@@ -129,6 +130,6 @@ def test_cps_unknown_decision_requires_manual_review_before_retry():
     from app.services.cps_forwarding import cps_decision_requires_manual_review
 
     assert cps_decision_requires_manual_review(SimpleNamespace(forward_status="unknown"))
-    assert not cps_decision_requires_manual_review(SimpleNamespace(forward_status="failed"))
+    assert cps_decision_requires_manual_review(SimpleNamespace(forward_status="failed")) is False
     assert not cps_decision_requires_manual_review(SimpleNamespace(forward_status="pending"))
     assert not cps_decision_requires_manual_review(None)
