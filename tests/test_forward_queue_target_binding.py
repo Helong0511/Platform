@@ -254,7 +254,7 @@ def test_cps_target_guard_rejects_missing_or_changed_target_snapshot():
     )
     fingerprint = cps_publisher_target_fingerprint(publisher)
     decision = SimpleNamespace(
-        rule_snapshot='{"publisher_target_fingerprint":"' + fingerprint + '"}'
+        rule_snapshot='{"publisher_target_fingerprint":"' + fingerprint + '","publisher_target_fingerprint_version":2}'
     )
     assert _cps_target_fingerprint_matches(decision, publisher) is True
 

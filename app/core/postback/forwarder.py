@@ -71,8 +71,13 @@ def _cps_target_fingerprint_matches(decision, publisher) -> bool:
     except (TypeError, ValueError):
         return False
     expected = str(snapshot.get("publisher_target_fingerprint") or "")
-    actual = cps_publisher_target_fingerprint(publisher)
-    return bool(expected and expected == actual)
+    try:
+        # 旧决策未带版本号，按 v1 只读兼容；新决策必须使用带密钥的 v2。
+        version = int(snapshot.get("publisher_target_fingerprint_version") or 1)
+    except (TypeError, ValueError):
+        return False
+    actual = cps_publisher_target_fingerprint(publisher, version=version)
+    return bool(expected and actual and expected == actual)
 
 
 def _safe_forward_log_request_summary(payload: Optional[Dict[str, Any]]) -> Optional[str]:

@@ -116,6 +116,7 @@ async def test_cps_fans_out_to_each_active_publisher_with_independent_amount_sna
     assert all(len(json.loads(item.rule_snapshot)["publisher_target_fingerprint"]) == 64 for item in decisions)
     assert all(len(json.loads(item.rule_snapshot)["conversion_source_fingerprint"]) == 64 for item in decisions)
     assert all(len(json.loads(item.rule_snapshot)["click_association_fingerprint"]) == 64 for item in decisions)
+    assert all(json.loads(item.rule_snapshot)["publisher_target_fingerprint_version"] == 2 for item in decisions)
     assert all('"currency_source":"upstream_payload"' in item.rule_snapshot for item in decisions)
 
 
@@ -209,6 +210,38 @@ def test_cps_click_association_fingerprint_detects_url_params_and_attribution_ch
 def test_cps_click_association_fingerprint_fails_closed_without_key(monkeypatch):
     monkeypatch.setattr(settings, "SECRET_KEY", "")
     assert cps_click_association_fingerprint({"url_params": {"sub_id": ["x"]}}, 11) == ""
+
+
+def test_cps_publisher_target_fingerprint_v2_is_keyed_and_versioned(monkeypatch):
+    publisher = _publisher(11)
+    publisher.postback_success_check = "200"
+    monkeypatch.setattr(settings, "SECRET_KEY", "first-test-secret-key-with-more-than-32-bytes")
+    first = cps_publisher_target_fingerprint(publisher, version=2)
+
+    monkeypatch.setattr(settings, "SECRET_KEY", "second-test-secret-key-with-more-than-32-bytes")
+    second = cps_publisher_target_fingerprint(publisher, version=2)
+    assert first and second and first != second
+
+    monkeypatch.setattr(settings, "SECRET_KEY", "")
+    assert cps_publisher_target_fingerprint(publisher, version=2) == ""
+
+
+def test_cps_publisher_target_fingerprint_v1_remains_read_only_compatible():
+    import hashlib
+    import json
+
+    publisher = _publisher(11)
+    publisher.postback_success_check = "200"
+    payload = {
+        "postback_url": publisher.postback_url,
+        "postback_method": "GET",
+        "postback_success_check": "200",
+        "is_active": True,
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    assert cps_publisher_target_fingerprint(publisher, version=1) == hashlib.sha256(
+        canonical.encode("utf-8")
+    ).hexdigest()
 
 
 def test_cps_publisher_target_fingerprint_changes_when_delivery_configuration_changes():

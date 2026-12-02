@@ -99,8 +99,8 @@ def cps_click_association_fingerprint(click_association, publisher_id: int) -> s
     return hmac.new(derived_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def cps_publisher_target_fingerprint(publisher) -> str:
-    """对下游投递关键配置生成不可逆指纹；不把含凭据的 URL 写入决策快照。"""
+def cps_publisher_target_fingerprint(publisher, version: int = 2) -> str:
+    """对下游目标配置生成带密钥指纹；v1 仅用于兼容历史决策，不再用于新决策。"""
     if publisher is None:
         return ""
     payload = {
@@ -110,7 +110,19 @@ def cps_publisher_target_fingerprint(publisher) -> str:
         "is_active": bool(getattr(publisher, "is_active", False)),
     }
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    encoded = canonical.encode("utf-8")
+    if int(version) == 1:
+        # 仅供迁移前已持久化的历史决策验证；新决策一律使用 v2 HMAC。
+        return hashlib.sha256(encoded).hexdigest()
+    if int(version) != 2:
+        return ""
+    secret = str(getattr(settings, "SECRET_KEY", "") or "").encode("utf-8")
+    if len(secret) < 32:
+        return ""
+    derived_key = hmac.new(
+        secret, b"cps-publisher-target-fingerprint:v2", hashlib.sha256
+    ).digest()
+    return hmac.new(derived_key, encoded, hashlib.sha256).hexdigest()
 
 
 def cps_decision_allows_delivery(decision) -> bool:
@@ -245,6 +257,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 "amount_basis": "post_cpl_conversion_payout",
                 "currency": currency,
                 "currency_source": currency_source,
+                "publisher_target_fingerprint_version": 2,
                 "publisher_target_fingerprint": cps_publisher_target_fingerprint(publisher),
                 "conversion_source_fingerprint": cps_conversion_source_fingerprint(conversion),
                 "click_association_fingerprint": cps_click_association_fingerprint(click_association, publisher_id),
