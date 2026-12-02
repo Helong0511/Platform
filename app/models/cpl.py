@@ -1,7 +1,7 @@
 """
 CPL 广告主、渠道、Offer、Cap、扣量 ORM 模型。
 """
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Enum, Text, Index, \
+from sqlalchemy import Column, Integer, BigInteger, String, Boolean, DateTime, ForeignKey, Enum, Text, Index, \
     UniqueConstraint, Date, Numeric, text
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -57,6 +57,7 @@ class Publisher(Base):
     postback_url = Column(Text, nullable=True, comment='Postback URL（渠道的Postback配置）')
     postback_method = Column(String(10), default='GET', comment='Postback请求方式：GET/POST')
     postback_success_check = Column(Text, nullable=True, comment='转发成功检查配置（JSON格式，用于检查响应内容是否表示成功）')
+    cps_target_config_version = Column(BigInteger, nullable=False, default=1, server_default=text('1'), comment='CPS 下游目标配置版本')
     active_advertiser_count = Column(Integer, default=0, comment='活跃的广告主数量')
     client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, index=True, comment='关联的客户ID')
     is_active = Column(Boolean, default=True, index=True, comment='是否激活')
