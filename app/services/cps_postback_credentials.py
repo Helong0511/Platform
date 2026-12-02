@@ -26,6 +26,7 @@ _BLOCKED_HEADERS = {
     "location",
     "proxy-authorization",
     "proxy-authenticate",
+    "proxy-connection",
     "te",
     "trailer",
     "transfer-encoding",
@@ -61,8 +62,10 @@ def _credential_file_path() -> Path:
         raise ValueError("CPS postback credential store is unavailable") from exc
     if not stat.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size > _MAX_FILE_BYTES:
         raise ValueError("CPS postback credential store file is invalid")
-    if os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077:
-        raise ValueError("CPS postback credential store permissions must be 0600")
+    if os.name != "nt":
+        mode = stat.S_IMODE(info.st_mode)
+        if mode & 0o077 or not mode & 0o400:
+            raise ValueError("CPS postback credential store permissions must be owner-only")
     return resolved
 
 
@@ -101,7 +104,7 @@ def resolve_cps_postback_auth_headers(credential_ref: str, credential_version: s
         if normalized_name in _BLOCKED_HEADERS or normalized_name in seen_names:
             raise ValueError("CPS postback credential header is not allowed")
         seen_names.add(normalized_name)
-        if not isinstance(value, str) or not value or len(value) > _MAX_HEADER_VALUE_LENGTH:
+        if not isinstance(value, str) or not value or value != value.strip() or len(value) > _MAX_HEADER_VALUE_LENGTH:
             raise ValueError("CPS postback credential header value is invalid")
         if any(char in value for char in ("\r", "\n", "\x00")):
             raise ValueError("CPS postback credential header value is invalid")
