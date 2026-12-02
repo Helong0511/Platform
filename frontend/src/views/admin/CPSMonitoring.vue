@@ -14,7 +14,7 @@
         <el-button type="primary" @click="refresh">查询</el-button>
         <el-button @click="reset">重置</el-button>
       </div>
-      <el-tabs v-model="activeTab" @tab-change="loadActiveTab">
+      <el-tabs v-model="activeTab" @tab-change="handleTabChange">
         <el-tab-pane label="扣量统计" name="stats">
           <el-table v-loading="loading" :data="statsRows" stripe>
             <el-table-column prop="advertiser_id" label="广告主 ID" width="100" />
@@ -50,7 +50,7 @@
           </el-table>
           <div class="pagination">
             <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="decisionTotal"
-              :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="loadActiveTab" @size-change="loadActiveTab" />
+              :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="loadActiveTab" @size-change="handlePageSizeChange" />
           </div>
         </el-tab-pane>
         <el-tab-pane label="下游转发记录" name="logs">
@@ -225,7 +225,18 @@ async function loadActiveTab() {
     if (requestSequence === activeLoadSequence) loading.value = false;
   }
 }
-async function refresh() {
+async function handleTabChange() {
+  // 不同 Tab 的数据量不同，切换时回到第一页，避免沿用其他 Tab 的页码。
+  page.value = 1;
+  unknownPage.value = 1;
+  loadActiveTab();
+}
+function handlePageSizeChange() {
+  if (activeTab.value === 'unknown') unknownPage.value = 1;
+  else page.value = 1;
+  loadActiveTab();
+}
+function refresh() {
   page.value = 1;
   unknownPage.value = 1;
   await loadActiveTab();
