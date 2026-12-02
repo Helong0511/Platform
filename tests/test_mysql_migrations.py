@@ -2934,3 +2934,92 @@ def test_cps_many_to_many_migration_preserves_pair_and_event_target_isolation():
             cursor.execute("DROP TABLE IF EXISTS advertisers")
             cursor.execute("DROP TABLE IF EXISTS publishers")
         connection.close()
+
+
+def test_cps_retry_outbox_fencing_migration_is_idempotent_and_enforces_lease_pair():
+    """在隔离 MySQL 验证 fencing 迁移可重跑，且 CHECK 拒绝不完整租约。"""
+    connection = _connect()
+    migration = "sql/migrations/20261202_cps_zzzzz_retry_outbox_fencing.sql"
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS cps_forward_retry_outbox")
+            cursor.execute(
+                "CREATE TABLE cps_forward_retry_outbox ("
+                "id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, "
+                "attempt_id BIGINT NOT NULL, "
+                "status VARCHAR(24) NOT NULL DEFAULT 'pending', "
+                "available_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), "
+                "lease_token CHAR(32) NULL, "
+                "lease_expires_at DATETIME(6) NULL, "
+                "dispatch_count INT NOT NULL DEFAULT 0, "
+                "created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), "
+                "updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) "
+                "ON UPDATE CURRENT_TIMESTAMP(6), "
+                "UNIQUE KEY uq_cps_retry_outbox_attempt (attempt_id)"
+                ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            )
+
+            _run_sql_file(cursor, migration)
+            _run_sql_file(cursor, migration)
+
+            cursor.execute(
+                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT "
+                "FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'cps_forward_retry_outbox'"
+            )
+            columns = {
+                name: (column_type, nullable, default)
+                for name, column_type, nullable, default in cursor.fetchall()
+            }
+            assert columns["lease_owner"] == ("varchar(128)", "YES", None)
+            assert columns["fencing_epoch"] == ("bigint unsigned", "NO", "0")
+            assert columns["heartbeat_at"] == ("datetime(6)", "YES", None)
+            assert columns["dispatch_deadline_at"] == ("datetime(6)", "YES", None)
+
+            cursor.execute(
+                "SELECT ENFORCED FROM information_schema.TABLE_CONSTRAINTS "
+                "WHERE CONSTRAINT_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'cps_forward_retry_outbox' "
+                "AND CONSTRAINT_NAME = 'chk_cps_retry_outbox_fencing_lease_v1'"
+            )
+            assert cursor.fetchone() == ("YES",)
+
+            cursor.execute(
+                "INSERT INTO cps_forward_retry_outbox (attempt_id, status) "
+                "VALUES (1, 'pending')"
+            )
+            with pytest.raises(pymysql.MySQLError):
+                cursor.execute(
+                    "INSERT INTO cps_forward_retry_outbox "
+                    "(attempt_id, status, lease_token) VALUES (2, 'processing', %s)",
+                    ("a" * 32,),
+                )
+
+            cursor.execute(
+                "INSERT INTO cps_forward_retry_outbox "
+                "(attempt_id, status, lease_token, lease_owner, fencing_epoch, "
+                "lease_expires_at, heartbeat_at, dispatch_deadline_at) "
+                "VALUES (3, 'processing', %s, 'worker-a', 1, "
+                "NOW(6) + INTERVAL 30 SECOND, NOW(6), "
+                "NOW(6) + INTERVAL 60 SECOND)",
+                ("b" * 32,),
+            )
+            with pytest.raises(pymysql.MySQLError):
+                cursor.execute(
+                    "UPDATE cps_forward_retry_outbox SET status = 'failed' WHERE attempt_id = 3"
+                )
+
+            cursor.execute(
+                "UPDATE cps_forward_retry_outbox SET status = 'failed', "
+                "lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, "
+                "heartbeat_at = NULL, dispatch_deadline_at = NULL WHERE attempt_id = 3"
+            )
+            cursor.execute(
+                "SELECT status, fencing_epoch FROM cps_forward_retry_outbox WHERE attempt_id = 3"
+            )
+            assert cursor.fetchone() == ("failed", 1)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS cps_forward_retry_outbox")
+        connection.close()
