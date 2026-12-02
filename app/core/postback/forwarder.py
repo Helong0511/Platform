@@ -33,6 +33,7 @@ from app.core.third_party_currency import resolve_currency
 from app.services.telegram_notification_service import TelegramNotificationService
 from app.services.cps_forwarding import (
     cps_decision_matches_conversion,
+    cps_decision_allows_delivery,
     cps_decision_requires_manual_review,
     cps_delivery_result_status,
     cps_publisher_target_fingerprint,
@@ -239,8 +240,14 @@ class PostbackForwarder:
                 decision_advertiser_id,
             ):
                 raise RuntimeError("CPS 转发决策与当前转化/上下游配对身份不匹配，拒绝发送")
-            if cps_decision_requires_manual_review(cps_decision):
-                raise RuntimeError("CPS 下游投递结果未知，已暂停自动重发，需人工核对下游处理状态")
+            # 队列可能因历史数据、并发或恢复流程残留；绝不能仅凭决策 ID 再次发送。
+            # sent/failed/unknown/skipped 均不得经普通 Worker 触发 HTTP。
+            if not cps_decision_allows_delivery(cps_decision):
+                if cps_decision_requires_manual_review(cps_decision):
+                    raise RuntimeError("CPS 下游投递结果未知，已暂停自动重发，需人工核对下游处理状态")
+                raise RuntimeError(
+                    "CPS 决策不是 forward/pending 状态，拒绝普通 Worker 重复投递"
+                )
         if cps_decision and cps_decision.decision == "volume_deducted":
             logger.info("CPS 扣量决策命中，禁止向该渠道发送：conversion_id=%s publisher_id=%s", conversion.id, publisher_id)
             return None
