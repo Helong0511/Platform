@@ -35,6 +35,7 @@ from app.services.cps_forwarding import (
     cps_decision_matches_conversion,
     cps_decision_requires_manual_review,
     cps_delivery_result_status,
+    cps_publisher_target_fingerprint,
 )
 from app.core.url.url_params_util import (
     build_click_association_payload,
@@ -56,6 +57,19 @@ def _bind_publisher_target(
     if target_publisher_id is not None:
         bound_data["publisher_id"] = target_publisher_id
     return bound_data
+
+
+def _cps_target_fingerprint_matches(decision, publisher) -> bool:
+    """仅当当前下游配置与首次决策指纹完全一致时允许 CPS 投递。"""
+    if decision is None:
+        return False
+    try:
+        snapshot = json.loads(getattr(decision, "rule_snapshot", None) or "{}")
+    except (TypeError, ValueError):
+        return False
+    expected = str(snapshot.get("publisher_target_fingerprint") or "")
+    actual = cps_publisher_target_fingerprint(publisher)
+    return bool(expected and expected == actual)
 
 
 def _safe_forward_log_request_summary(payload: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -234,7 +248,25 @@ class PostbackForwarder:
         # 从缓存中获取渠道信息
         logger.info(f"获取渠道信息：publisher_id={publisher_id}")
         publisher = await CacheManager.get_cached_publisher(publisher_id, db)
-        
+
+        # CPS 必须绕过缓存读取最新目标配置，避免缓存旧值掩盖下游配置轮换。
+        if cps_decision is not None:
+            publisher = await db.get(Publisher, publisher_id, populate_existing=True)
+
+        # CPS 决策必须绑定首次决策时的下游目标配置指纹；缺失或变化均停车。
+        # 旧决策没有该指纹时不猜测目标，避免配置轮换后把历史转化发往新地址。
+        if cps_decision is not None:
+            if not _cps_target_fingerprint_matches(cps_decision, publisher):
+                cps_decision.forward_status = "unknown"
+                cps_decision.updated_at = get_app_now_naive()
+                await db.commit()
+                logger.critical(
+                    "CPS 下游目标配置与决策快照不一致或快照缺失，已在 HTTP 前停车：decision_id=%s publisher_id=%s",
+                    cps_decision.id,
+                    publisher_id,
+                )
+                raise RuntimeError("CPS 下游目标配置与首次决策快照不一致，已停车并需人工核对")
+
         # 检查渠道是否存在且有 postback_url
         if not publisher or not publisher.postback_url:
             logger.warning(f"渠道无 Postback URL：publisher_id={publisher_id}")

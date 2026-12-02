@@ -3,7 +3,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.postback.forwarder import PostbackForwarder, _bind_publisher_target
+from app.core.postback.forwarder import (
+    PostbackForwarder,
+    _bind_publisher_target,
+    _cps_target_fingerprint_matches,
+)
+from app.services.cps_forwarding import cps_publisher_target_fingerprint
 from app.scheduler_module.tasks import forward_tasks
 
 
@@ -238,3 +243,27 @@ async def test_unknown_cps_decision_is_blocked_before_any_http_request(monkeypat
 
     assert db.deleted == [task]
     assert db.committed is True
+
+
+def test_cps_target_guard_rejects_missing_or_changed_target_snapshot():
+    publisher = SimpleNamespace(
+        postback_url="https://downstream.example/postback",
+        postback_method="GET",
+        postback_success_check="200",
+        is_active=True,
+    )
+    fingerprint = cps_publisher_target_fingerprint(publisher)
+    decision = SimpleNamespace(
+        rule_snapshot='{"publisher_target_fingerprint":"' + fingerprint + '"}'
+    )
+    assert _cps_target_fingerprint_matches(decision, publisher) is True
+
+    changed = SimpleNamespace(
+        postback_url="https://rotated.example/postback",
+        postback_method="GET",
+        postback_success_check="200",
+        is_active=True,
+    )
+    assert _cps_target_fingerprint_matches(decision, changed) is False
+    assert _cps_target_fingerprint_matches(SimpleNamespace(rule_snapshot="{}"), publisher) is False
+    assert _cps_target_fingerprint_matches(SimpleNamespace(rule_snapshot="not-json"), publisher) is False
