@@ -1,5 +1,5 @@
 """CPS 中转独立数据模型；与 CPL 扣减模型及字段完全隔离。"""
-from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from app.core.utils import get_app_now_naive
 from app.models.base import Base
 
@@ -31,7 +31,7 @@ class CPSBindingConfig(Base):
 class CPSForwardDecision(Base):
     """每个上游事件对每个下游渠道的不可变 CPS 决策与转发状态。"""
     __tablename__ = "cps_forward_decisions"
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
     platform = Column(String(50), nullable=False)
     conversion_id = Column(String(255), nullable=False)
     event_name = Column(String(100), nullable=False, default="", server_default=text("''"))
@@ -65,8 +65,6 @@ class CPSForwardDecision(Base):
 
 
 """CPS 人工核对操作的追加式审计记录。"""
-from sqlalchemy import BigInteger
-
 
 class CPSForwardReviewAudit(Base):
     """记录 CPS unknown 投递结果的人工核对；记录只追加，不覆盖历史。"""
