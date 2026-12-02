@@ -200,6 +200,7 @@ async function loadActiveTab() {
       logTotal.value = Number(result?.total || 0);
     } else {
       const result = responseBody(await getCpsUnknownDecisions({
+        ...params(),
         page: unknownPage.value,
         page_size: unknownPageSize.value
       }));

@@ -1,13 +1,14 @@
 """CPS unknown 投递结果人工核对 API（仅管理员）。"""
-from typing import Literal
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import require_admin
+from app.core.utils import parse_date_to_app_timezone
 from app.models.models import CPSForwardDecision, CPSForwardReviewAudit, User
 
 router = APIRouter(dependencies=[Depends(require_admin)])
@@ -32,14 +33,35 @@ class CPSReviewRequest(BaseModel):
 
 @router.get("/unknown-decisions")
 async def list_unknown_decisions(
-    page: int = 1,
-    page_size: int = 50,
+    advertiser_id: Optional[int] = Query(None, ge=1),
+    publisher_id: Optional[int] = Query(None, ge=1),
+    currency: Optional[str] = Query(None, min_length=3, max_length=10),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
 ):
-    """按最近优先列出待人工核对的未知投递结果。"""
-    if page < 1 or page_size < 1 or page_size > 200:
-        raise HTTPException(status_code=422, detail="分页参数无效")
+    """按最近优先列出待人工核对的未知投递结果，并复用监控页筛选条件。"""
     base = select(CPSForwardDecision).where(CPSForwardDecision.forward_status == "unknown")
+    if advertiser_id is not None:
+        base = base.where(CPSForwardDecision.advertiser_id == advertiser_id)
+    if publisher_id is not None:
+        base = base.where(CPSForwardDecision.publisher_id == publisher_id)
+    if currency:
+        base = base.where(CPSForwardDecision.currency == currency.strip().upper())
+    if start_date:
+        try:
+            start = parse_date_to_app_timezone(start_date, is_end_date=False)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="开始日期必须为 YYYY-MM-DD")
+        base = base.where(CPSForwardDecision.created_at >= start)
+    if end_date:
+        try:
+            end = parse_date_to_app_timezone(end_date, is_end_date=True)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="结束日期必须为 YYYY-MM-DD")
+        base = base.where(CPSForwardDecision.created_at <= end)
     total = await db.scalar(select(func.count()).select_from(base.subquery()))
     rows = (await db.execute(
         base.order_by(CPSForwardDecision.created_at.desc(), CPSForwardDecision.id.desc())
