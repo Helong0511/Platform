@@ -43,3 +43,32 @@ export function reviewCpsDecision(id, data) {
 export function getCpsDecisionReviews(id) {
   return request({ url: '/api/v1/cps/decisions/' + id + '/reviews', method: 'get' });
 }
+
+
+export function createCpsRetryAttempt(decisionId, data) {
+  return withCsrfMutate(() => request({
+    url: '/api/v1/cps/decisions/' + decisionId + '/retry-attempts',
+    method: 'post',
+    data
+  }));
+}
+export function getCpsRetryAttempts(decisionId) {
+  return request({ url: '/api/v1/cps/decisions/' + decisionId + '/retry-attempts', method: 'get' });
+}
+export function approveCpsRetryAttempt(attemptId, data) {
+  return withCsrfMutate(() => request({
+    url: '/api/v1/cps/retry-attempts/' + attemptId + '/approve',
+    method: 'post',
+    data
+  }, { returnDataOnly: true }));
+}
+export function rejectCpsRetryAttempt(attemptId, data) {
+  return withCsrfMutate(() => request({
+    url: '/api/v1/cps/retry-attempts/' + attemptId + '/reject',
+    method: 'post',
+    data
+  }, { returnDataOnly: true }));
+}
+export function getCpsRetryAttemptAudits(attemptId) {
+  return request({ url: '/api/v1/cps/retry-attempts/' + attemptId + '/audits', method: 'get' });
+}
