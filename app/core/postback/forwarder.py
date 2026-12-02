@@ -72,9 +72,15 @@ def _cps_target_fingerprint_matches(decision, publisher) -> bool:
         return False
     expected = str(snapshot.get("publisher_target_fingerprint") or "")
     try:
-        # 旧决策未带版本号，按 v1 只读兼容；新决策必须使用带密钥的 v2。
-        version = int(snapshot.get("publisher_target_fingerprint_version") or 1)
+        # 只有完全缺少版本字段的历史决策才按 v1 只读兼容。
+        # 显式的 null、0、空字符串或未知版本均视为损坏/不受支持，必须 fail-closed。
+        if "publisher_target_fingerprint_version" not in snapshot:
+            version = 1
+        else:
+            version = int(snapshot["publisher_target_fingerprint_version"])
     except (TypeError, ValueError):
+        return False
+    if version not in (1, 2):
         return False
     actual = cps_publisher_target_fingerprint(publisher, version=version)
     return bool(expected and actual and expected == actual)
