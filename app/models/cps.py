@@ -153,13 +153,18 @@ class CPSForwardRetryAudit(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     attempt_id = Column(BigInteger, ForeignKey("cps_forward_retry_attempts.id", ondelete="RESTRICT"), nullable=False)
-    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    actor_type = Column(String(16), nullable=False, default="user", server_default=text("'user'"))
     action = Column(String(24), nullable=False)
     reason = Column(String(1000), nullable=False)
     created_at = Column(DateTime, nullable=False, default=get_app_now_naive)
 
     __table_args__ = (
-        CheckConstraint("action IN ('requested', 'approved', 'rejected')", name="chk_cps_retry_audit_action"),
+        CheckConstraint(
+            "action IN ('requested', 'approved', 'rejected', 'sent', 'failed', 'unknown', 'lease_expired')",
+            name="chk_cps_retry_audit_action",
+        ),
+        CheckConstraint("actor_type IN ('user', 'system')", name="chk_cps_retry_audit_actor_type"),
         Index("idx_cps_retry_audit_attempt_created", "attempt_id", "created_at"),
         Index("idx_cps_retry_audit_actor_created", "actor_user_id", "created_at"),
     )
