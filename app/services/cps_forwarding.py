@@ -108,6 +108,7 @@ def cps_publisher_target_fingerprint(publisher, version: int = 2) -> str:
         "postback_url": str(getattr(publisher, "postback_url", None) or ""),
         "postback_method": str(getattr(publisher, "postback_method", None) or "GET").upper(),
         "postback_success_check": str(getattr(publisher, "postback_success_check", None) or ""),
+        "cps_target_config_version": int(getattr(publisher, "cps_target_config_version", 1) or 1),
         "is_active": bool(getattr(publisher, "is_active", False)),
     }
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -266,6 +267,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 "currency": currency,
                 "currency_source": currency_source,
                 "publisher_target_fingerprint_version": 2,
+                "publisher_target_config_version": int(getattr(publisher, "cps_target_config_version", 1) or 1),
                 "publisher_target_fingerprint": target_fingerprint,
                 "publisher_target_fingerprint_state": "available" if target_fingerprint_available else "unavailable_parked",
                 "target_snapshot_schema_version": 1 if encrypted_target_snapshot else None,
