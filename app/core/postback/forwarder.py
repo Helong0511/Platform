@@ -16,7 +16,7 @@ import logging
 import json
 from typing import Dict, Any, Optional
 from datetime import datetime
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -91,6 +91,25 @@ def _cps_target_fingerprint_matches(decision, publisher) -> bool:
         return False
     actual = cps_publisher_target_fingerprint(publisher, version=version)
     return bool(expected and actual and expected == actual)
+
+
+def _redact_cps_target_url_for_log(url: Optional[str]) -> str:
+    """CPS 日志保留目标主机/路径和参数名，不保存 URL userinfo 或 query 值。"""
+    if not url:
+        return ""
+    try:
+        parsed = urlsplit(str(url))
+        hostname = parsed.hostname or ""
+        if ":" in hostname and not hostname.startswith("["):
+            hostname = f"[{hostname}]"
+        if parsed.port:
+            hostname = f"{hostname}:{parsed.port}"
+        redacted_query = urlencode([
+            (key, "[REDACTED]") for key, _value in parse_qsl(parsed.query, keep_blank_values=True)
+        ])
+        return urlunsplit((parsed.scheme, hostname, parsed.path, redacted_query, ""))
+    except (TypeError, ValueError):
+        return "[REDACTED_CPS_TARGET_URL]"
 
 
 def _safe_forward_log_request_summary(payload: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -549,7 +568,7 @@ class PostbackForwarder:
             product_id=conversion.product_id,  # 产品 ID
             publisher_id=publisher_id,  # 渠道 ID
             # 仅保存配置模板；实际 URL 可能已展开 click_id/email 等个人数据。
-            downstream_url=base_url,
+            downstream_url=_redact_cps_target_url_for_log(base_url) if cps_decision else base_url,
             request_method=method,
             # 请求值和响应正文可能回显个人信息，转发日志仅保留字段数量。
             request_data=_safe_forward_log_request_summary(json_data),
