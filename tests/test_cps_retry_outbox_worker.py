@@ -62,3 +62,15 @@ def test_cps_retry_outbox_task_is_registered_once_and_runs_every_minute():
     assert config["task_module"] == "app.scheduler_module.tasks.cps_retry_outbox_task"
     assert config["task_function"] == "process_cps_retry_outbox_task"
     assert config["cron_expression"] == "*/1 * * * *"
+
+
+
+def test_worker_lease_owner_is_ascii_bounded_and_stable(monkeypatch):
+    from app.services.cps_retry_outbox_worker import _worker_lease_owner
+
+    monkeypatch.setenv("CPS_CONTROLLED_RETRY_WORKER_ID", "worker-ci-01")
+    assert _worker_lease_owner() == "worker-ci-01"
+    monkeypatch.setenv("CPS_CONTROLLED_RETRY_WORKER_ID", "工作进程")
+    assert _worker_lease_owner().isascii()
+    monkeypatch.setenv("CPS_CONTROLLED_RETRY_WORKER_ID", "x" * 129)
+    assert _worker_lease_owner().isascii()
