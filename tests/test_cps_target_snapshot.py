@@ -7,7 +7,22 @@ from app.services.cps_target_snapshot import decrypt_target_snapshot, encrypt_ta
 
 
 @pytest.fixture
-def snapshot_key(monkeypatch):
+def snapshot_key(monkeypatch, tmp_path):
+    import json
+
+    credential_file = tmp_path / "cps-credentials.json"
+    credential_file.write_text(json.dumps({
+        "vault://cps/publisher-45": {
+            "credential-v3": {
+                "headers": {
+                    "Authorization": "Bearer test-secret-value",
+                    "X-Api-Key": "test-api-key",
+                }
+            }
+        }
+    }), encoding="utf-8")
+    credential_file.chmod(0o600)
+    monkeypatch.setenv("CPS_POSTBACK_CREDENTIALS_FILE", str(credential_file))
     monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY", base64.urlsafe_b64encode(b"k" * 32).decode("ascii"))
     monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY_VERSION", "key-2026-01")
 
@@ -33,6 +48,8 @@ def test_target_snapshot_round_trip_freezes_target_and_template(snapshot_key):
     assert restored["parameter_template_version"] == "publisher-postback-v1"
     assert restored["auth_credential_ref"] == "vault://cps/publisher-45"
     assert restored["auth_credential_version"] == "credential-v3"
+    assert len(restored["auth_credential_fingerprint"]) == 64
+    assert "test-secret-value" not in str(restored)
 
 
 def test_target_snapshot_is_bound_to_decision_identity(snapshot_key):
@@ -78,3 +95,15 @@ def test_key_rotation_keeps_old_snapshot_decryptable(monkeypatch):
     assert decrypt_target_snapshot(encrypted, old_version, "decision-a")["url"] == publisher.postback_url
     _, new_version = encrypt_target_snapshot(publisher, "b" * 64, "decision-b")
     assert new_version == "new-v2"
+
+
+
+def test_target_snapshot_fails_closed_when_auth_credential_store_missing(monkeypatch, snapshot_key):
+    publisher = SimpleNamespace(
+        postback_url="https://old.example/callback",
+        postback_method="POST",
+        postback_auth_credential_ref="vault://cps/publisher-45",
+        postback_auth_credential_version="credential-v3",
+    )
+    monkeypatch.delenv("CPS_POSTBACK_CREDENTIALS_FILE", raising=False)
+    assert encrypt_target_snapshot(publisher, "a" * 64, "decision-auth-missing") is None
