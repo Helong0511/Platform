@@ -1,11 +1,13 @@
 """CPS 下游决策与首次入队服务。所有决策在转化事务中持久化。"""
 import hashlib
+import hmac
 import json
 from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import select
 from app.models.models import CPSBindingConfig, CPSForwardDecision, PostbackForwardQueue, Publisher
 from app.core.utils import get_app_now_naive
+from app.core.config import settings
 
 
 _AMOUNT_QUANTUM = Decimal("0.000001")
@@ -40,6 +42,41 @@ def cps_decision_matches_conversion(
         )
     except (AttributeError, TypeError, ValueError):
         return False
+
+
+
+def cps_conversion_source_fingerprint(conversion) -> str:
+    """对会影响 CPS 请求的转化源字段生成摘要；不持久化原始 PII。"""
+    if conversion is None:
+        return ""
+    payload = {
+        "platform": getattr(conversion, "platform", None),
+        "conversion_id": getattr(conversion, "conversion_id", None),
+        "event_name": getattr(conversion, "event_name", None),
+        "event_value": (
+            str(getattr(conversion, "event_value"))
+            if getattr(conversion, "event_value", None) is not None
+            else None
+        ),
+        "ip": getattr(conversion, "ip", None),
+        "click_id": getattr(conversion, "click_id", None),
+        "click_time": (
+            getattr(conversion, "click_time", None).isoformat()
+            if getattr(conversion, "click_time", None) is not None
+            else None
+        ),
+        "offer_id": getattr(conversion, "offer_id", None),
+        "product_id": getattr(conversion, "product_id", None),
+        "advertiser_id": getattr(conversion, "advertiser_id", None),
+        "publisher_id": getattr(conversion, "publisher_id", None),
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    secret = str(getattr(settings, "SECRET_KEY", "") or "").encode("utf-8")
+    if len(secret) < 32:
+        # 没有稳定的应用密钥时不生成可被低熵 PII 离线枚举的普通哈希。
+        return ""
+    derived_key = hmac.new(secret, b"cps-conversion-source-fingerprint:v1", hashlib.sha256).digest()
+    return hmac.new(derived_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def cps_publisher_target_fingerprint(publisher) -> str:
@@ -189,6 +226,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 "currency": currency,
                 "currency_source": currency_source,
                 "publisher_target_fingerprint": cps_publisher_target_fingerprint(publisher),
+                "conversion_source_fingerprint": cps_conversion_source_fingerprint(conversion),
             }
             existing = CPSForwardDecision(
                 platform=identity[0],

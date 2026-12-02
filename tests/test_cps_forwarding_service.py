@@ -4,9 +4,11 @@ from types import SimpleNamespace
 import pytest
 
 from app.models.models import CPSForwardDecision, PostbackForwardQueue
+from app.core.config import settings
 from app.services.cps_forwarding import (
     enqueue_cps_forward_targets,
     cps_publisher_target_fingerprint,
+    cps_conversion_source_fingerprint,
     cps_decision_allows_delivery,
 )
 
@@ -111,6 +113,7 @@ async def test_cps_fans_out_to_each_active_publisher_with_independent_amount_sna
     assert {item.currency_source for item in decisions} == {"upstream_payload"}
     import json
     assert all(len(json.loads(item.rule_snapshot)["publisher_target_fingerprint"]) == 64 for item in decisions)
+    assert all(len(json.loads(item.rule_snapshot)["conversion_source_fingerprint"]) == 64 for item in decisions)
     assert all('"currency_source":"upstream_payload"' in item.rule_snapshot for item in decisions)
 
 
@@ -145,6 +148,37 @@ async def test_cps_configuration_storage_failure_propagates_fail_closed():
     db = _FakeSession([RuntimeError("database unavailable")], {})
     with pytest.raises(RuntimeError):
         await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})
+
+
+def test_cps_conversion_source_fingerprint_detects_request_source_mutation(monkeypatch):
+    monkeypatch.setattr(settings, "SECRET_KEY", "test-secret-key-with-at-least-32-characters")
+    original = _conversion()
+    original.event_value = Decimal("5.00")
+    original.ip = "192.0.2.10"
+    original.click_id = "click-original"
+    fingerprint = cps_conversion_source_fingerprint(original)
+
+    changed_event = _conversion()
+    changed_event.event_value = Decimal("6.00")
+    changed_event.ip = "192.0.2.10"
+    changed_event.click_id = "click-original"
+    assert cps_conversion_source_fingerprint(changed_event) != fingerprint
+
+    changed_click = _conversion()
+    changed_click.event_value = Decimal("5.00")
+    changed_click.ip = "192.0.2.10"
+    changed_click.click_id = "click-changed"
+    assert cps_conversion_source_fingerprint(changed_click) != fingerprint
+
+
+def test_cps_conversion_source_fingerprint_is_keyed_and_fails_closed_without_key(monkeypatch):
+    original = _conversion()
+    monkeypatch.setattr(settings, "SECRET_KEY", "test-secret-key-with-at-least-32-characters")
+    first = cps_conversion_source_fingerprint(original)
+    monkeypatch.setattr(settings, "SECRET_KEY", "another-secret-key-with-at-least-32-characters")
+    assert cps_conversion_source_fingerprint(original) != first
+    monkeypatch.setattr(settings, "SECRET_KEY", "")
+    assert cps_conversion_source_fingerprint(original) == ""
 
 
 def test_cps_publisher_target_fingerprint_changes_when_delivery_configuration_changes():
