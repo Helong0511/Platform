@@ -108,16 +108,18 @@ def cps_publisher_target_fingerprint(publisher, version: int = 2) -> str:
         "postback_url": str(getattr(publisher, "postback_url", None) or ""),
         "postback_method": str(getattr(publisher, "postback_method", None) or "GET").upper(),
         "postback_success_check": str(getattr(publisher, "postback_success_check", None) or ""),
-        "cps_target_config_version": int(getattr(publisher, "cps_target_config_version", 1) or 1),
         "is_active": bool(getattr(publisher, "is_active", False)),
     }
-    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    encoded = canonical.encode("utf-8")
     if int(version) == 1:
-        # 仅供迁移前已持久化的历史决策验证；新决策一律使用 v2 HMAC。
-        return hashlib.sha256(encoded).hexdigest()
+        # v1 仅供历史决策验证，必须保持原始字段集合与字节序列不变。
+        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     if int(version) != 2:
         return ""
+    # v2 将显式 Publisher 配置版本纳入 HMAC，避免仅靠内容相同推断配置身份。
+    payload["cps_target_config_version"] = int(getattr(publisher, "cps_target_config_version", 1) or 1)
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    encoded = canonical.encode("utf-8")
     secret = str(getattr(settings, "SECRET_KEY", "") or "").encode("utf-8")
     if len(secret) < 32:
         return ""
