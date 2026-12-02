@@ -703,8 +703,8 @@ class PostbackForwarder:
                 conversion=conversion,
                 publisher=publisher,
                 status_code=status_code,
-                response_content=response_content,
-                check_message=check_message,
+                response_content=None if cps_decision is not None else response_content,
+                check_message="CPS 下游响应检查未通过" if cps_decision is not None else check_message,
                 db=db
             )
         else:
@@ -713,7 +713,7 @@ class PostbackForwarder:
                 conversion=conversion,
                 publisher=publisher,
                 status_code=status_code,
-                response_content=response_content,
+                response_content=None if cps_decision is not None else response_content,
                 db=db
             )
 
