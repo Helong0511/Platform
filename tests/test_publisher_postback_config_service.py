@@ -83,6 +83,9 @@ async def test_update_publisher_persists_success_check_even_with_existing_deduct
         postback_url=None,
         postback_method="GET",
         postback_success_check=None,
+        postback_auth_credential_ref=None,
+        postback_auth_credential_version=None,
+        postback_parameter_template_version="publisher-postback-v1",
         client_id=None,
         is_active=True,
     )
@@ -104,3 +107,34 @@ async def test_update_publisher_persists_success_check_even_with_existing_deduct
     assert db.flush_count == 1
     assert db.refresh_count == 1
     assert db.execute_count == 1
+
+
+@pytest.mark.asyncio
+async def test_auth_credential_rotation_increments_publisher_target_version(
+    admin_user, audit_stubs, monkeypatch
+):
+    db = _FakeDB()
+    service = PublisherService(db)
+    publisher = SimpleNamespace(
+        id=45, publisher_name="认证渠道", email=None, price_discount=0,
+        postback_url="https://downstream.example/postback", postback_method="POST",
+        postback_success_check=None, postback_auth_credential_ref="vault://cps/publisher-45",
+        postback_auth_credential_version="v1",
+        postback_parameter_template_version="publisher-postback-v1",
+        client_id=None, is_active=True,
+    )
+
+    async def get_existing_publisher(*args, **kwargs):
+        return publisher
+
+    monkeypatch.setattr(service, "get_publisher_by_id", get_existing_publisher)
+    updated = await service.update_publisher(
+        45,
+        {"postback_auth_credential_version": "v2"},
+        admin_user,
+    )
+
+    assert updated.postback_auth_credential_version == "v2"
+    assert db.flush_count == 1
+    assert db.execute_count == 1
+    assert db.refresh_count == 1
