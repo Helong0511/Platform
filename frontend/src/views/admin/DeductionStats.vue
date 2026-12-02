@@ -58,12 +58,12 @@
       <div class="filter-bar">
         <el-date-picker
           v-model="dateRange"
-          type="datetimerange"
+          type="daterange"
           range-separator="至"
-          start-placeholder="开始时间"
-          end-placeholder="结束时间"
-          format="YYYY-MM-DD HH:mm:ss"
-          value-format="YYYY-MM-DD HH:mm:ss"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          format="YYYY-MM-DD"
+          value-format="YYYY-MM-DD"
           style="width: 400px;"
           @change="handleDateChange"
         />
