@@ -265,6 +265,7 @@ class PostbackForwarder:
         # CPS 决策按事件和目标 Publisher 绑定；重试/手动补发必须复用已保存快照。
         cps_decision = None
         cps_auth_headers = None
+        cps_auth_expected_origin = None
         if cps_decision_id is not None:
             cps_decision = await db.get(CPSForwardDecision, cps_decision_id)
             decision_advertiser_id = (
@@ -370,6 +371,11 @@ class PostbackForwarder:
                         frozen_url = urlsplit(str(target_snapshot.get("url") or ""))
                         if frozen_url.scheme.lower() != "https" or frozen_url.username or frozen_url.password:
                             raise ValueError("CPS authenticated target must use HTTPS without URL userinfo")
+                        cps_auth_expected_origin = (
+                            frozen_url.scheme.lower(),
+                            (frozen_url.hostname or "").lower(),
+                            frozen_url.port,
+                        )
                         cps_auth_headers = resolve_cps_postback_auth_headers(auth_ref, auth_version)
                         actual_auth_fingerprint = cps_postback_credential_fingerprint(cps_auth_headers)
                         if not expected_auth_fingerprint or actual_auth_fingerprint != expected_auth_fingerprint:
@@ -529,8 +535,18 @@ class PostbackForwarder:
         # 认证 Header 仅允许发送到 HTTPS 原始目标；不跟随重定向，避免跨主机泄漏凭据。
         if cps_auth_headers:
             final_target = urlsplit(final_url)
-            if final_target.scheme.lower() != "https" or final_target.username or final_target.password:
-                raise RuntimeError("CPS authenticated Postback target is not safe HTTPS")
+            final_origin = (
+                final_target.scheme.lower(),
+                (final_target.hostname or "").lower(),
+                final_target.port,
+            )
+            if (
+                final_origin != cps_auth_expected_origin
+                or final_target.scheme.lower() != "https"
+                or final_target.username
+                or final_target.password
+            ):
+                raise RuntimeError("CPS authenticated Postback origin changed after placeholder resolution")
 
         # 发送 HTTP 请求
         success, status_code, response_content = await HttpClient.send_request(
