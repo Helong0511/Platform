@@ -364,11 +364,14 @@ try {
     await page.waitForURL('**/app/admin/cps-monitoring', { timeout: 10000 });
     await page.getByText('CPS 扣量统计与转发明细', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByRole('tab', { name: '扣量决策明细' }).click();
-    await page.getByText('e2e-cps-conversion', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-tabs__content .el-tab-pane:visible')
+      .getByText('e2e-cps-conversion', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByRole('tab', { name: '下游转发记录' }).click();
-    await page.getByText('e2e-cps-conversion', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-tabs__content .el-tab-pane:visible')
+      .getByText('e2e-cps-conversion', { exact: true }).waitFor({ timeout: 10000 });
     await page.getByRole('tab', { name: '未知投递核对' }).click();
-    await page.getByText('e2e-cps-unknown', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-tabs__content .el-tab-pane:visible')
+      .getByText('e2e-cps-unknown', { exact: true }).waitFor({ timeout: 10000 });
 
     await page.getByRole('button', { name: /退出登录/ }).click();
     await page.getByText('确定要退出登录吗？', { exact: false }).waitFor({ timeout: 5000 });
