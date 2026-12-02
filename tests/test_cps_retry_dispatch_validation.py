@@ -69,7 +69,12 @@ def test_dispatchable_attempt_requires_latest_confirmed_not_delivered_evidence()
 
 
 def test_manual_review_resolves_retry_attempt_and_outbox_without_requeue():
-    assert cps_retry_review_resolution("unknown", "confirmed_delivered") == ("sent", "sent")
+    assert cps_retry_review_resolution(
+        "unknown", "confirmed_delivered", dispatch_count=1
+    ) == ("sent", "sent")
+    assert cps_retry_review_resolution(
+        "unknown", "confirmed_delivered", dispatch_count=0
+    ) == ("rejected", "failed")
     assert cps_retry_review_resolution("approved", "confirmed_delivered") == ("rejected", "failed")
     assert cps_retry_review_resolution("awaiting_approval", "confirmed_not_delivered") == ("failed", "failed")
     assert cps_retry_review_resolution("unknown", "confirmed_not_delivered") == ("failed", "failed")
