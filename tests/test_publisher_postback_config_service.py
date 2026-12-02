@@ -13,6 +13,7 @@ class _FakeDB:
         self.added = []
         self.flush_count = 0
         self.refresh_count = 0
+        self.execute_count = 0
 
     def add(self, value):
         if getattr(value, "id", None) is None:
@@ -24,6 +25,10 @@ class _FakeDB:
 
     async def refresh(self, value):
         self.refresh_count += 1
+
+    async def execute(self, statement):
+        self.execute_count += 1
+        return SimpleNamespace(rowcount=1)
 
 
 @pytest.fixture
@@ -61,6 +66,7 @@ async def test_create_publisher_persists_postback_success_check(admin_user, audi
     assert publisher.postback_success_check == success_rule
     assert db.flush_count == 1
     assert db.refresh_count == 1
+    assert db.execute_count == 0
 
 
 @pytest.mark.asyncio
@@ -94,6 +100,7 @@ async def test_update_publisher_persists_success_check_even_with_existing_deduct
     )
 
     assert updated.postback_success_check == success_rule
-    # 更新普通渠道配置不应查询扣量配置并错误套用“禁止删除”限制。
+    # 目标配置变化必须通过数据库原子递增版本；普通扣量配置不受影响。
     assert db.flush_count == 1
     assert db.refresh_count == 1
+    assert db.execute_count == 1

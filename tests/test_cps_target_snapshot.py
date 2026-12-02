@@ -20,6 +20,7 @@ def test_target_snapshot_round_trip_freezes_target_and_template(snapshot_key):
         postback_auth_credential_ref="",
         postback_auth_credential_version="",
         postback_parameter_template_version="publisher-postback-v1",
+        cps_target_config_version=7,
     )
     encrypted, version = encrypt_target_snapshot(publisher, "a" * 64, "b" * 64)
     assert encrypted
@@ -28,6 +29,7 @@ def test_target_snapshot_round_trip_freezes_target_and_template(snapshot_key):
     assert restored["url"] == publisher.postback_url
     assert restored["method"] == "POST"
     assert restored["target_config_version"] == "a" * 64
+    assert restored["publisher_config_version"] == 7
     assert restored["parameter_template_version"] == "publisher-postback-v1"
 
 

@@ -15,7 +15,7 @@
 import logging
 from typing import Optional, List, Dict, Any
 
-from sqlalchemy import func, String, or_, and_
+from sqlalchemy import func, String, or_, and_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import object_session, selectinload
@@ -235,6 +235,7 @@ class PublisherService(BaseService[Publisher]):
             postback_url=publisher_data.get('postback_url'),
             postback_method=publisher_data.get('postback_method', 'GET'),
             postback_success_check=publisher_data.get('postback_success_check'),
+            cps_target_config_version=1,
             client_id=publisher_data.get('client_id'),
             is_active=publisher_data.get('is_active', True)
         )
@@ -284,6 +285,13 @@ class PublisherService(BaseService[Publisher]):
         # 获取渠道
         publisher = await self.get_publisher_by_id(publisher_id, current_user, include_client=False)
 
+        # 目标配置版本只随影响下游请求目标的字段变化；版本递增使用数据库原子表达式。
+        target_config_fields = ('postback_url', 'postback_method', 'postback_success_check', 'is_active')
+        target_config_changed = any(
+            key in publisher_data and publisher_data[key] != getattr(publisher, key, None)
+            for key in target_config_fields
+        )
+
         # 验证Postback URL占位符（如果修改）
         if 'postback_url' in publisher_data and publisher_data['postback_url']:
             is_valid, error_msg = validate_postback_url_placeholders(
@@ -317,6 +325,12 @@ class PublisherService(BaseService[Publisher]):
             publisher.is_active = publisher_data['is_active']
 
         await self.db.flush()
+        if target_config_changed:
+            await self.db.execute(
+                update(Publisher)
+                .where(Publisher.id == publisher_id)
+                .values(cps_target_config_version=Publisher.cps_target_config_version + 1)
+            )
         await self.db.refresh(publisher)
 
         try:

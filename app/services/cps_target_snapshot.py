@@ -54,6 +54,7 @@ def encrypt_target_snapshot(publisher: Any, target_fingerprint: str, idempotency
     snapshot = {
         "schema_version": 1,
         "target_config_version": str(target_fingerprint),
+        "publisher_config_version": int(getattr(publisher, "cps_target_config_version", 1) or 1),
         "url": str(getattr(publisher, "postback_url", None) or ""),
         "method": str(getattr(publisher, "postback_method", None) or "GET").upper(),
         "success_check": str(getattr(publisher, "postback_success_check", None) or ""),
