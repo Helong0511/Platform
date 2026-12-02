@@ -21,7 +21,7 @@
 CPS_CONTROLLED_RETRY_WORKER_ENABLED=true
 ```
 
-关闭或未设置时，任务只返回 `enabled=0`，不读取或发送 Outbox。
+关闭或未设置时，任务只返回 `enabled=0`，不读取或发送 Outbox。若 Worker 曾经开启并留下过期 processing 租约，可临时设置 `CPS_CONTROLLED_RETRY_OUTBOX_RECOVERY_ONLY=true`：只把过期任务收敛为 unknown/sent，不认领或发送新的 pending Outbox。恢复完成后移除此开关。
 
 ## 一次性发送与停车语义
 
