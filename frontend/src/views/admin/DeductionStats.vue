@@ -14,7 +14,7 @@
             <span class="header-title">扣减统计</span>
           </div>
           <div class="header-right">
-            <el-button type="primary" :icon="Download" @click="handleExport" :disabled="loading">导出统计</el-button>
+            <el-button type="primary" :icon="Download" @click="handleExport" :loading="exporting" :disabled="loading || exporting">导出统计</el-button>
             <el-button :icon="Refresh" @click="handleRefresh">刷新</el-button>
           </div>
         </div>
@@ -486,6 +486,7 @@ const loadGroupNames = async (requestSequence) => {
       let hasMore = true
       
       while (hasMore) {
+        if (requestSequence !== fetchStatsSequence) return
         try {
           const offerRes = await getOffers({ page, page_size: pageSize })
           // offerRes已经是标准分页格式，直接使用data和total字段
@@ -517,6 +518,7 @@ const loadGroupNames = async (requestSequence) => {
       let hasMore = true
       
       while (hasMore) {
+        if (requestSequence !== fetchStatsSequence) return
         try {
           const publisherRes = await getPublishers({ page, page_size: pageSize })
           // publisherRes已经是标准分页格式，直接使用data和total字段
