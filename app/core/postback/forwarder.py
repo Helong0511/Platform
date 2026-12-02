@@ -367,6 +367,8 @@ class PostbackForwarder:
                 decision_snapshot = json.loads(cps_decision.rule_snapshot or "{}")
             except (TypeError, ValueError):
                 decision_snapshot = {}
+            if not isinstance(decision_snapshot, dict):
+                decision_snapshot = {}
             expected_source = str(decision_snapshot.get("conversion_source_fingerprint") or "")
             actual_source = cps_conversion_source_fingerprint(conversion)
             if not expected_source or expected_source != actual_source:
