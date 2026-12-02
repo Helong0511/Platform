@@ -23,7 +23,10 @@ from app.models.models import (
     PostbackConversion,
     CPSForwardDecision,
 )
-from app.services.cps_forwarding import cps_decision_requires_manual_review
+from app.services.cps_forwarding import (
+    cps_decision_matches_conversion,
+    cps_decision_requires_manual_review,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +162,29 @@ async def process_single_task(db: AsyncSession, task: PostbackForwardQueue, *, l
             await _delete_owned_forward_task(db, task.id, lease_token)
             logger.warning("转发任务转化不存在: queue_id=%s", task.id)
             return
+
+        # CPS 队列在发起任何网络请求前必须重新校验决策状态及上下游身份。
+        # Worker 崩溃、旧队列残留或人工核对期间，unknown/非 pending 决策绝不能再次发送。
+        cps_decision_id = getattr(task, "cps_decision_id", None)
+        if cps_decision_id is not None:
+            cps_decision = await db.get(CPSForwardDecision, cps_decision_id)
+            if (
+                cps_decision is None
+                or cps_decision.forward_status != "pending"
+                or not cps_decision_matches_conversion(
+                    cps_decision,
+                    conversion,
+                    task.publisher_id,
+                )
+            ):
+                await _delete_owned_forward_task(db, task.id, lease_token)
+                logger.critical(
+                    "CPS 队列决策缺失、状态非 pending 或上下游身份不匹配，已在 HTTP 前拦截：queue_id=%s decision_id=%s status=%s",
+                    task.id,
+                    cps_decision_id,
+                    getattr(cps_decision, "forward_status", "missing"),
+                )
+                return
 
         click_association = None
         if conversion.click_id:
