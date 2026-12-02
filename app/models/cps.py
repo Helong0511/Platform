@@ -1,5 +1,5 @@
 """CPS 中转独立数据模型；与 CPL 扣减模型及字段完全隔离。"""
-from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from app.core.utils import get_app_now_naive
 from app.models.base import Base
 
@@ -31,7 +31,7 @@ class CPSBindingConfig(Base):
 class CPSForwardDecision(Base):
     """每个上游事件对每个下游渠道的不可变 CPS 决策与转发状态。"""
     __tablename__ = "cps_forward_decisions"
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
     platform = Column(String(50), nullable=False)
     conversion_id = Column(String(255), nullable=False)
     event_name = Column(String(100), nullable=False, default="", server_default=text("''"))
@@ -60,4 +60,29 @@ class CPSForwardDecision(Base):
         Index("idx_cps_decision_publisher_created", "publisher_id", "created_at"),
         Index("idx_cps_decision_status_created", "forward_status", "created_at"),
         Index("idx_cps_decision_created", "created_at"),
+    )
+
+
+
+"""CPS 人工核对操作的追加式审计记录。"""
+
+class CPSForwardReviewAudit(Base):
+    """记录 CPS unknown 投递结果的人工核对；记录只追加，不覆盖历史。"""
+    __tablename__ = "cps_forward_review_audits"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    decision_id = Column(
+        BigInteger,
+        ForeignKey("cps_forward_decisions.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    outcome = Column(String(32), nullable=False)
+    reason = Column(String(1000), nullable=False)
+    evidence_reference = Column(String(500), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=get_app_now_naive)
+
+    __table_args__ = (
+        Index("idx_cps_review_decision_created", "decision_id", "created_at"),
+        Index("idx_cps_review_actor_created", "actor_user_id", "created_at"),
     )

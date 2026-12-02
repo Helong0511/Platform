@@ -22,6 +22,7 @@ from app.core.security import require_admin
 # ==================== 认证模块 ====================
 from app.api_v1 import auth
 from app.api_v1 import cps
+from app.api_v1 import cps_review
 
 # ==================== 用户管理模块 ====================
 from app.api_v1 import users
@@ -156,6 +157,7 @@ api_router.include_router(
 
 # ---------- CPS 中转模块 ----------
 api_router.include_router(cps.router, prefix="/cps", tags=["CPS中转管理"])
+api_router.include_router(cps_review.router, prefix="/cps", tags=["CPS人工核对"])
 
 # ---------- CPL系统模块 ----------
 api_router.include_router(advertisers, prefix="/advertisers", tags=["广告主管理"])

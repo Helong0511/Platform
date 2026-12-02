@@ -28,3 +28,18 @@ export function getCpsStats(params = {}) {
 export function getCpsForwardLogs(params = {}) {
   return request({ url: '/api/v1/cps/forward-logs', method: 'get', params });
 }
+
+
+export function getCpsUnknownDecisions(params = {}) {
+  return request({ url: '/api/v1/cps/unknown-decisions', method: 'get', params });
+}
+export function reviewCpsDecision(id, data) {
+  return withCsrfMutate(() => request({
+    url: '/api/v1/cps/decisions/' + id + '/review',
+    method: 'post',
+    data
+  }, { returnDataOnly: true }));
+}
+export function getCpsDecisionReviews(id) {
+  return request({ url: '/api/v1/cps/decisions/' + id + '/reviews', method: 'get' });
+}

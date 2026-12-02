@@ -73,15 +73,80 @@
               :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="loadActiveTab" @size-change="loadActiveTab" />
           </div>
         </el-tab-pane>
+
+        <el-tab-pane label="未知投递核对" name="unknown">
+          <el-alert type="warning" :closable="false" class="note"
+            title="未知结果不会自动重发。只有取得下游证据并由管理员核对后，才能确认已送达；确认未送达仍需后续受控补发流程。" />
+          <el-table v-loading="loading" :data="unknownRows" stripe>
+            <el-table-column prop="created_at" label="发生时间" min-width="170" />
+            <el-table-column prop="conversion_id" label="转化 ID" min-width="160" />
+            <el-table-column prop="platform" label="平台" min-width="110" />
+            <el-table-column prop="event_name" label="事件" min-width="100" />
+            <el-table-column prop="advertiser_id" label="广告主 ID" width="100" />
+            <el-table-column prop="publisher_id" label="渠道 ID" width="100" />
+            <el-table-column label="金额" min-width="130">
+              <template #default="{ row }">{{ row.final_amount }} {{ row.currency }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="190" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" type="primary" @click="openReview(row)">人工核对</el-button>
+                <el-button size="small" @click="openReviewHistory(row)">历史</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="pagination">
+            <el-pagination v-model:current-page="unknownPage" v-model:page-size="unknownPageSize"
+              :total="unknownTotal" :page-sizes="[20, 50, 100]"
+              layout="total, sizes, prev, pager, next"
+              @current-change="loadActiveTab" @size-change="loadActiveTab" />
+          </div>
+        </el-tab-pane>
       </el-tabs>
     </el-card>
+
+    <el-dialog v-model="reviewDialogVisible" title="CPS 未知投递结果人工核对" width="560px">
+      <el-alert type="warning" :closable="false" class="note"
+        title="请先在下游系统核实该转化。确认未送达不会自动重发，避免重复结算。" />
+      <el-form label-width="110px" class="review-form">
+        <el-form-item label="转化 ID">
+          <el-input :model-value="selectedDecision?.conversion_id || ''" disabled />
+        </el-form-item>
+        <el-form-item label="核对结论" required>
+          <el-select v-model="reviewForm.outcome" placeholder="请选择有证据支持的结论" class="full-width">
+            <el-option label="确认下游已送达" value="confirmed_delivered" />
+            <el-option label="确认下游未送达" value="confirmed_not_delivered" />
+            <el-option label="证据不足，暂无法确认" value="inconclusive" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="处理理由" required>
+          <el-input v-model="reviewForm.reason" type="textarea" :rows="3" maxlength="1000" show-word-limit />
+        </el-form-item>
+        <el-form-item label="证据引用" required>
+          <el-input v-model="reviewForm.evidence_reference" maxlength="500"
+            placeholder="下游请求日志 ID、工单号或可审计的证据定位" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="reviewDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="reviewSubmitting" @click="submitReview">提交核对</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="historyDialogVisible" title="人工核对历史" width="680px">
+      <el-table v-loading="historyLoading" :data="reviewHistory" stripe>
+        <el-table-column prop="created_at" label="时间" min-width="170" />
+        <el-table-column prop="actor_user_id" label="操作人 ID" width="100" />
+        <el-table-column prop="outcome" label="结论" min-width="170" />
+        <el-table-column prop="reason" label="理由" min-width="180" />
+        <el-table-column prop="evidence_reference" label="证据引用" min-width="170" />
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { getCpsBindingOptions, getCpsDecisions, getCpsStats, getCpsForwardLogs } from '@/api/cps';
+import { getCpsBindingOptions, getCpsDecisions, getCpsStats, getCpsForwardLogs, getCpsUnknownDecisions, reviewCpsDecision, getCpsDecisionReviews } from '@/api/cps';
 
 const loading = ref(false);
 const activeTab = ref('stats');
@@ -95,6 +160,17 @@ const decisionRows = ref([]);
 const decisionTotal = ref(0);
 const logRows = ref([]);
 const logTotal = ref(0);
+const unknownRows = ref([]);
+const unknownTotal = ref(0);
+const unknownPage = ref(1);
+const unknownPageSize = ref(20);
+const reviewDialogVisible = ref(false);
+const reviewSubmitting = ref(false);
+const selectedDecision = ref(null);
+const reviewForm = reactive({ outcome: '', reason: '', evidence_reference: '' });
+const historyDialogVisible = ref(false);
+const historyLoading = ref(false);
+const reviewHistory = ref([]);
 
 function params() {
   return {
@@ -118,10 +194,18 @@ async function loadActiveTab() {
       const result = responseBody(await getCpsDecisions({ ...params(), page: page.value, page_size: pageSize.value }));
       decisionRows.value = result?.data || [];
       decisionTotal.value = Number(result?.total || 0);
-    } else {
+    } else if (activeTab.value === 'logs') {
       const result = responseBody(await getCpsForwardLogs({ ...params(), page: page.value, page_size: pageSize.value }));
       logRows.value = result?.data || [];
       logTotal.value = Number(result?.total || 0);
+    } else {
+      const result = responseBody(await getCpsUnknownDecisions({
+        ...params(),
+        page: unknownPage.value,
+        page_size: unknownPageSize.value
+      }));
+      unknownRows.value = result?.data || [];
+      unknownTotal.value = Number(result?.total || 0);
     }
   } catch (error) {
     ElMessage.error(error?.message || '加载 CPS 数据失败');
@@ -131,7 +215,51 @@ async function loadActiveTab() {
 }
 async function refresh() {
   page.value = 1;
+  unknownPage.value = 1;
   await loadActiveTab();
+}
+function openReview(row) {
+  selectedDecision.value = row;
+  reviewForm.outcome = '';
+  reviewForm.reason = '';
+  reviewForm.evidence_reference = '';
+  reviewDialogVisible.value = true;
+}
+async function submitReview() {
+  if (!selectedDecision.value || !reviewForm.outcome
+      || reviewForm.reason.trim().length < 5
+      || reviewForm.evidence_reference.trim().length < 8) {
+    ElMessage.warning('请填写核对结论、至少 5 个字符的理由和有效证据引用');
+    return;
+  }
+  reviewSubmitting.value = true;
+  try {
+    await reviewCpsDecision(selectedDecision.value.id, {
+      outcome: reviewForm.outcome,
+      reason: reviewForm.reason.trim(),
+      evidence_reference: reviewForm.evidence_reference.trim()
+    });
+    ElMessage.success('人工核对记录已保存');
+    reviewDialogVisible.value = false;
+    await loadActiveTab();
+  } catch (error) {
+    ElMessage.error(error?.message || '提交人工核对失败');
+  } finally {
+    reviewSubmitting.value = false;
+  }
+}
+async function openReviewHistory(row) {
+  historyDialogVisible.value = true;
+  historyLoading.value = true;
+  reviewHistory.value = [];
+  try {
+    const result = responseBody(await getCpsDecisionReviews(row.id));
+    reviewHistory.value = result?.data || [];
+  } catch (error) {
+    ElMessage.error(error?.message || '加载核对历史失败');
+  } finally {
+    historyLoading.value = false;
+  }
 }
 function reset() {
   filters.advertiser_id = undefined;
@@ -139,6 +267,7 @@ function reset() {
   filters.currency = '';
   dateRange.value = [];
   page.value = 1;
+  unknownPage.value = 1;
   loadActiveTab();
 }
 onMounted(async () => {
@@ -159,4 +288,6 @@ onMounted(async () => {
 .currency-filter { width:150px; }
 .pagination { display:flex; justify-content:flex-end; margin-top:18px; }
 .note { margin-top:16px; }
+.review-form { margin-top:16px; }
+.full-width { width:100%; }
 </style>
