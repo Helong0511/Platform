@@ -436,6 +436,8 @@ async def approve_cps_retry_attempt(
     attempt = attempt_result.scalar_one_or_none()
     if decision is None:
         raise HTTPException(status_code=404, detail="原 CPS 决策不存在")
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="CPS 补发申请不存在")
 
     latest_review = await _latest_cps_review(db, decision.id)
     try:
