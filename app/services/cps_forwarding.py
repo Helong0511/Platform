@@ -50,6 +50,7 @@ def cps_publisher_target_fingerprint(publisher) -> str:
         "postback_url": str(getattr(publisher, "postback_url", None) or ""),
         "postback_method": str(getattr(publisher, "postback_method", None) or "GET").upper(),
         "postback_success_check": str(getattr(publisher, "postback_success_check", None) or ""),
+        "is_active": bool(getattr(publisher, "is_active", False)),
     }
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
