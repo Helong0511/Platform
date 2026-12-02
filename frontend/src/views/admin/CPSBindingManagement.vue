@@ -24,7 +24,7 @@
         </el-select>
         <el-button @click="reset">重置</el-button>
       </div>
-      <el-table v-loading="loading" :data="rows" row-key="id" stripe>
+      <el-table v-loading="loading" :data="rows" row-key="id" stripe empty-text="暂无 CPS 绑定记录">
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="advertiser_name" label="上游广告主" min-width="150" />
         <el-table-column prop="publisher_name" label="下游渠道" min-width="150" />
@@ -47,7 +47,7 @@
       <div class="pagination">
         <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total"
           :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next"
-          @current-change="load" @size-change="load" />
+          @current-change="load" @size-change="handlePageSizeChange" />
       </div>
     </el-card>
 
@@ -106,22 +106,37 @@ const emptyForm = () => ({
   enable_amount_deduction: false, amount_deduction_ratio: 0
 });
 const form = reactive(emptyForm());
+let loadSequence = 0;
 
 function unwrap(result) {
   return result?.data?.data ?? result?.data ?? result ?? {};
 }
 async function load() {
+  const requestSequence = ++loadSequence;
   loading.value = true;
   try {
     const response = await getCpsBindings({ ...filters, page: page.value, page_size: pageSize.value });
+    if (requestSequence !== loadSequence) return;
     const result = response?.data?.data ? response.data : response;
     rows.value = Array.isArray(result?.data) ? result.data : (Array.isArray(result) ? result : []);
     total.value = Number(result?.total || 0);
+    // 删除最后一页最后一条记录后，自动回到仍然存在的最后一页。
+    const lastPage = Math.max(1, Math.ceil(total.value / pageSize.value));
+    if (page.value > lastPage) {
+      page.value = lastPage;
+      await load();
+    }
   } catch (error) {
-    ElMessage.error(error?.message || '加载 CPS 绑定失败');
+    if (requestSequence === loadSequence) {
+      ElMessage.error(error?.message || '加载 CPS 绑定失败');
+    }
   } finally {
-    loading.value = false;
+    if (requestSequence === loadSequence) loading.value = false;
   }
+}
+function handlePageSizeChange() {
+  page.value = 1;
+  load();
 }
 function applyFilters() {
   // 筛选条件改变后回到第一页，避免旧页码超出新结果集而误显示空表。
@@ -196,8 +211,7 @@ async function remove(row) {
   }
 }
 onMounted(async () => {
-  await loadOptions();
-  await load();
+  await Promise.all([loadOptions(), load()]);
 });
 </script>
 

@@ -49,7 +49,28 @@ async def list_unknown_decisions(
     db: AsyncSession = Depends(get_db),
 ):
     """按最近优先列出待人工核对的未知投递结果，并复用监控页筛选条件。"""
-    base = select(CPSForwardDecision).where(CPSForwardDecision.forward_status == "unknown")
+    latest_review_outcome = (
+        select(CPSForwardReviewAudit.outcome)
+        .where(CPSForwardReviewAudit.decision_id == CPSForwardDecision.id)
+        .order_by(CPSForwardReviewAudit.created_at.desc(), CPSForwardReviewAudit.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    active_attempt_id = (
+        select(CPSForwardRetryAttempt.id)
+        .where(
+            CPSForwardRetryAttempt.decision_id == CPSForwardDecision.id,
+            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved", "unknown")),
+        )
+        .order_by(CPSForwardRetryAttempt.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    base = select(
+        CPSForwardDecision,
+        latest_review_outcome.label("latest_review_outcome"),
+        active_attempt_id.label("active_attempt_id"),
+    ).where(CPSForwardDecision.forward_status == "unknown")
     if advertiser_id is not None:
         base = base.where(CPSForwardDecision.advertiser_id == advertiser_id)
     if publisher_id is not None:
@@ -72,10 +93,28 @@ async def list_unknown_decisions(
     rows = (await db.execute(
         base.order_by(CPSForwardDecision.created_at.desc(), CPSForwardDecision.id.desc())
         .offset((page - 1) * page_size).limit(page_size)
-    )).scalars().all()
-    return {
-        "success": True,
-        "data": [{
+    )).all()
+    data = []
+    for row, latest_outcome, active_attempt in rows:
+        try:
+            rule_snapshot = json.loads(row.rule_snapshot or "{}")
+        except (TypeError, ValueError):
+            rule_snapshot = {}
+        if not isinstance(rule_snapshot, dict):
+            rule_snapshot = {}
+        target_fingerprint = str(rule_snapshot.get("publisher_target_fingerprint") or "")
+        snapshot_ready = (
+            bool(row.target_snapshot_ciphertext and row.target_snapshot_key_version)
+            and len(target_fingerprint) == 64
+            and _positive_publisher_config_version(rule_snapshot) is not None
+        )
+        can_request_retry = cps_retry_request_allowed(
+            row.forward_status,
+            latest_outcome,
+            snapshot_ready,
+            has_active_attempt=active_attempt is not None,
+        )
+        data.append({
             "id": row.id,
             "platform": row.platform,
             "conversion_id": row.conversion_id,
@@ -86,7 +125,13 @@ async def list_unknown_decisions(
             "currency": row.currency,
             "currency_source": row.currency_source,
             "created_at": row.created_at.isoformat() if row.created_at else None,
-        } for row in rows],
+            "latest_review_outcome": latest_outcome,
+            "has_active_retry_attempt": active_attempt is not None,
+            "can_request_retry": can_request_retry,
+        })
+    return {
+        "success": True,
+        "data": data,
         "total": int(total or 0),
         "page": page,
         "page_size": page_size,
@@ -229,12 +274,14 @@ def cps_retry_request_allowed(
     decision_status: str,
     latest_review_outcome: Optional[str],
     has_encrypted_snapshot: bool,
+    has_active_attempt: bool = False,
 ) -> bool:
     """仅允许 unknown 且最近一次人工结论为确认未送达、并有完整加密目标快照的决策申请补发。"""
     return (
         decision_status == "unknown"
         and latest_review_outcome == "confirmed_not_delivered"
         and has_encrypted_snapshot
+        and not has_active_attempt
     )
 
 

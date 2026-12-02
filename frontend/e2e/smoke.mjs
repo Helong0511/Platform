@@ -7,6 +7,8 @@ const failures = [];
 
 const mockApi = async (page) => {
   let currentUser = null;
+  let retryAttemptCreated = false;
+  let retryAttemptStatus = 'awaiting_approval';
 
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -60,6 +62,167 @@ const mockApi = async (page) => {
     }
 
     const normalizedPath = pathname.replace(/\/+$/, '');
+    if (pathname === '/api/v1/cps/options' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({
+          code: 200, message: 'success',
+          data: {
+            advertisers: [{ id: 11, name: 'E2E 上游广告主' }],
+            publishers: [{ id: 22, name: 'E2E 下游渠道' }]
+          }
+        })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/bindings' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({
+          code: 200, message: 'success',
+          data: [{
+            id: 1, advertiser_id: 11, advertiser_name: 'E2E 上游广告主',
+            publisher_id: 22, publisher_name: 'E2E 下游渠道',
+            is_active: true, enable_volume_deduction: true, volume_deduction_ratio: '0.100000',
+            enable_amount_deduction: false, amount_deduction_ratio: '0.000000'
+          }],
+          total: 1, page: 1, page_size: 20, total_pages: 1
+        })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/stats' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({
+          code: 200, message: 'success',
+          data: [{
+            advertiser_id: 11, publisher_id: 22, currency: 'USD',
+            currency_source: 'advertiser', decision: 'forward',
+            forward_status: 'sent', event_count: 1,
+            original_amount: '10.00', deducted_amount: '0.00', final_amount: '10.00'
+          }]
+        })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/decisions' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({
+          code: 200, message: 'success',
+          data: [{
+            id: 1, created_at: '2026-12-02T09:00:00', conversion_id: 'e2e-cps-conversion',
+            advertiser_name: 'E2E 上游广告主', publisher_name: 'E2E 下游渠道',
+            decision: 'forward', forward_status: 'sent', original_amount: '10.00',
+            deducted_amount: '0.00', final_amount: '10.00', currency: 'USD',
+            currency_source: 'advertiser'
+          }, {
+            id: 9, created_at: '2026-12-02T09:01:00', conversion_id: 'e2e-cps-unknown',
+            advertiser_name: 'E2E 上游广告主', publisher_name: 'E2E 下游渠道',
+            decision: 'forward', forward_status: 'unknown', original_amount: '10.00',
+            deducted_amount: '0.00', final_amount: '10.00', currency: 'USD',
+            currency_source: 'advertiser'
+          }],
+          total: 2, page: 1, page_size: 20, total_pages: 1
+        })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/forward-logs' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({
+          code: 200, message: 'success',
+          data: [{
+            created_at: '2026-12-02T09:00:00', conversion_id: 'e2e-cps-conversion',
+            advertiser_name: 'E2E 上游广告主', publisher_name: 'E2E 下游渠道',
+            success: true, response_status: 200, cps_decision: 'forward',
+            cps_final_amount: '10.00', currency: 'USD', currency_source: 'advertiser'
+          }],
+          total: 1, page: 1, page_size: 20, total_pages: 1
+        })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/unknown-decisions' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({
+          code: 200, message: 'success',
+          data: [{
+            id: 9, created_at: '2026-12-02T09:00:00', conversion_id: 'e2e-cps-unknown',
+            platform: 'e2e', event_name: 'Purchase', advertiser_id: 11, publisher_id: 22,
+            final_amount: '10.00', currency: 'USD',
+            latest_review_outcome: 'confirmed_not_delivered',
+            has_active_retry_attempt: false, can_request_retry: true
+          }],
+          total: 1, page: 1, page_size: 20, total_pages: 1
+        })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/decisions/9/retry-attempts' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({
+          success: true,
+          data: retryAttemptCreated ? [{
+            id: 100, attempt_number: 1, status: retryAttemptStatus,
+            requested_by_user_id: 202, approved_by_user_id: retryAttemptStatus === 'approved' ? 101 : null,
+            reason: 'E2E 已确认下游未收到该转化', evidence_reference: 'e2e-ticket-100',
+            approval_reason: retryAttemptStatus === 'approved' ? 'E2E 独立管理员审批' : null,
+            final_amount: '10.00', currency: 'USD', created_at: '2026-12-02T09:00:00', approved_at: null
+          }] : []
+        })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/decisions/9/retry-attempts' && request.method() === 'POST') {
+      retryAttemptCreated = true;
+      retryAttemptStatus = 'awaiting_approval';
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({ success: true, idempotent_replay: false, data: { attempt_id: 100, attempt_number: 1, status: retryAttemptStatus } })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/retry-attempts/100/approve' && request.method() === 'POST') {
+      retryAttemptStatus = 'approved';
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({ success: true, data: { attempt_id: 100, status: 'approved', outbox_status: 'pending', dispatch_started: false } })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/retry-attempts/100/audits' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({ success: true, data: [
+          { id: 1, actor_type: 'user', actor_user_id: 202, action: 'requested', reason: 'E2E 已确认下游未收到该转化', created_at: '2026-12-02T09:00:00' },
+          { id: 2, actor_type: 'user', actor_user_id: 101, action: 'approved', reason: 'E2E 独立管理员审批', created_at: '2026-12-02T09:01:00' }
+        ] })
+      });
+      return;
+    }
+
+    if (pathname === '/api/v1/cps/decisions/9/reviews' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200, headers,
+        body: JSON.stringify({ code: 200, message: 'success', data: [] })
+      });
+      return;
+    }
+
     if (normalizedPath === '/api/v1/third-party-reports' && request.method() === 'GET') {
       await route.fulfill({
         status: 200,
@@ -244,6 +407,47 @@ try {
     await page.getByText('确定将这条失败的 Outbox 事件重新排队吗？', { exact: false }).waitFor({ timeout: 5000 });
     await page.locator('.el-message-box').getByRole('button', { name: '确定' }).click();
     await page.getByText('已重新排队，后台 worker 将处理', { exact: false }).waitFor({ timeout: 5000 });
+
+
+    // CPS 上下游 M:N 配置与统计页面：覆盖 API 响应包装、表格加载和 Tab 切换。
+    await page.locator('.desktop-sidebar .el-sub-menu').filter({ hasText: 'CPS中转管理' }).click();
+    await page.locator('.desktop-sidebar .el-menu-item')
+      .filter({ hasText: '上下游绑定与扣量配置' }).click();
+    await page.waitForURL('**/app/admin/cps-bindings', { timeout: 10000 });
+    await page.getByText('CPS 上下游绑定与扣量配置', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByText('E2E 上游广告主', { exact: true }).first().waitFor({ timeout: 10000 });
+    await page.locator('.desktop-sidebar .el-menu-item')
+      .filter({ hasText: '扣量统计与转发明细' }).click();
+    await page.waitForURL('**/app/admin/cps-monitoring', { timeout: 10000 });
+    await page.getByText('CPS 扣量统计与转发明细', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole('tab', { name: '扣量决策明细' }).click();
+    await page.locator('.el-tabs__content .el-tab-pane:visible')
+      .getByText('e2e-cps-conversion', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole('tab', { name: '下游转发记录' }).click();
+    await page.locator('.el-tabs__content .el-tab-pane:visible')
+      .getByText('e2e-cps-conversion', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByRole('tab', { name: '未知投递核对' }).click();
+    const unknownPane = page.locator('.el-tabs__content .el-tab-pane:visible');
+    await unknownPane.getByText('e2e-cps-unknown', { exact: true }).waitFor({ timeout: 10000 });
+    await unknownPane.getByRole('button', { name: '申请受控补发' }).click();
+    await page.locator('.el-dialog:visible').getByRole('textbox').last()
+      .fill('E2E 已核对下游日志，确认未收到该转化');
+    await page.locator('.el-dialog:visible').getByRole('button', { name: '提交申请' }).click();
+    await page.locator('.el-dialog:visible').getByText('awaiting_approval', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-dialog:visible').getByRole('button', { name: '审批' }).click();
+    await page.locator('.el-message-box:visible').locator('textarea').fill('E2E 独立管理员复核证据并批准');
+    await page.locator('.el-message-box:visible').getByRole('button', { name: '确认审批' }).click();
+    await page.locator('.el-dialog:visible').getByText('approved', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-dialog:visible').getByRole('button', { name: '审计' }).click();
+    await page.locator('.el-dialog:visible').last().getByText('requested', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-dialog:visible').last().locator('.el-dialog__headerbtn').click();
+    await page.locator('.el-dialog:visible').first().locator('.el-dialog__headerbtn').click();
+    await page.getByRole('tab', { name: '扣量决策明细' }).click();
+    const resolvedDecisionRow = page.locator('.el-tabs__content .el-tab-pane:visible .el-table__row')
+      .filter({ hasText: 'e2e-cps-unknown' });
+    await resolvedDecisionRow.getByRole('button', { name: '补发记录' }).click();
+    await page.locator('.el-dialog:visible').getByText('approved', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-dialog:visible').last().locator('.el-dialog__headerbtn').click();
 
     await page.getByRole('button', { name: /退出登录/ }).click();
     await page.getByText('确定要退出登录吗？', { exact: false }).waitFor({ timeout: 5000 });
