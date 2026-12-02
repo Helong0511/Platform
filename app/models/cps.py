@@ -1,5 +1,6 @@
 """CPS 中转独立数据模型；与 CPL 扣减模型及字段完全隔离。"""
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy.dialects.mysql import BIGINT as MySQLBigInteger, VARCHAR as MySQLVarchar
 from app.core.utils import get_app_now_naive
 from app.models.base import Base
 
@@ -134,8 +135,8 @@ class CPSForwardRetryOutbox(Base):
     status = Column(String(24), nullable=False, default="pending", server_default=text("'pending'"))
     available_at = Column(DateTime, nullable=False, default=get_app_now_naive)
     lease_token = Column(String(32), nullable=True)
-    lease_owner = Column(String(128, collation="ascii_bin"), nullable=True)
-    fencing_epoch = Column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    lease_owner = Column(MySQLVarchar(128, charset="ascii", collation="ascii_bin"), nullable=True)
+    fencing_epoch = Column(MySQLBigInteger(unsigned=True), nullable=False, default=0, server_default=text("0"))
     lease_expires_at = Column(DateTime, nullable=True)
     heartbeat_at = Column(DateTime, nullable=True)
     dispatch_deadline_at = Column(DateTime, nullable=True)
