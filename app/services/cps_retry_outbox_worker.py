@@ -182,6 +182,20 @@ async def _claim_next_outbox() -> tuple[int, int, int, str] | None:
                 continue
 
             latest_review = await _latest_review(db, decision.id)
+            if int(outbox.dispatch_count or 0) != 0:
+                outbox.status = "unknown"
+                outbox.lease_token = None
+                outbox.lease_expires_at = None
+                attempt.status = "unknown"
+                db.add(CPSForwardRetryAudit(
+                    attempt_id=attempt.id,
+                    actor_user_id=None,
+                    actor_type="system",
+                    action="unknown",
+                    reason="attempt 已有 dispatch_count；拒绝第二次 HTTP，转人工核对",
+                ))
+                await db.commit()
+                return (-2, -1, -1, "")
             if not cps_retry_attempt_matches_decision(attempt, decision, latest_review):
                 outbox.status = "failed"
                 outbox.lease_token = None
@@ -269,6 +283,7 @@ async def _process_claimed_outbox(
             or attempt is None
             or outbox is None
             or attempt.decision_id != decision_id
+            or int(outbox.dispatch_count or 0) != 1
             or not cps_retry_attempt_matches_decision(attempt, decision, latest_review)
         ):
             await db.rollback()
@@ -404,6 +419,9 @@ async def process_cps_retry_outbox_batch(
         if claim is None:
             break
         outbox_id, attempt_id, decision_id, token = claim
+        if outbox_id == -2:
+            stats["unknown"] += 1
+            continue
         if outbox_id < 0:
             stats["failed"] += 1
             continue
