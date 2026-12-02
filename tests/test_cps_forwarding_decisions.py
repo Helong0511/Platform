@@ -4,6 +4,7 @@ from app.services.cps_forwarding import (
     _amount_snapshot,
     _event_publisher_identity,
     _volume_deducted,
+    cps_decision_matches_conversion,
 )
 
 
@@ -68,3 +69,44 @@ def test_cps_full_amount_deduction_produces_explicit_zero():
 def test_cps_four_decimal_currency_precision():
     _, final = _amount_snapshot(Decimal("1.234567"), True, Decimal("0.1"), "CLF")
     assert final == Decimal("1.111100")
+
+
+class Decision:
+    platform = "network-a"
+    conversion_id = "conversion-123"
+    event_name = "purchase"
+    advertiser_id = 1
+    publisher_id = 101
+
+
+def test_cps_decision_must_match_complete_conversion_and_pair_identity():
+    conversion = Conversion()
+    conversion.advertiser_id = 1
+    assert cps_decision_matches_conversion(Decision(), conversion, 101, 1)
+
+
+def test_cps_decision_rejects_cross_publisher_advertiser_conversion_and_event():
+    conversion = Conversion()
+    conversion.advertiser_id = 1
+
+    for publisher_id, advertiser_id, platform, conversion_id, event_name in [
+        (202, 1, "network-a", "conversion-123", "purchase"),
+        (101, 2, "network-a", "conversion-123", "purchase"),
+        (101, 1, "network-b", "conversion-123", "purchase"),
+        (101, 1, "network-a", "conversion-other", "purchase"),
+        (101, 1, "network-a", "conversion-123", "install"),
+    ]:
+        decision = Decision()
+        decision.publisher_id = publisher_id
+        decision.advertiser_id = advertiser_id
+        decision.platform = platform
+        decision.conversion_id = conversion_id
+        decision.event_name = event_name
+        assert not cps_decision_matches_conversion(decision, conversion, 101, 1)
+
+
+def test_cps_decision_uses_click_advertiser_fallback_only_when_conversion_missing():
+    conversion = Conversion()
+    conversion.advertiser_id = None
+    assert cps_decision_matches_conversion(Decision(), conversion, 101, 1)
+    assert not cps_decision_matches_conversion(Decision(), conversion, 101, None)
