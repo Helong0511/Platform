@@ -6,7 +6,7 @@ CPS 每条首次决策会将当时的下游 Postback URL、HTTP 方法、成功�
 
 没有有效的独立快照密钥时，新 CPS 决策会在首次创建时停车为 unknown，不创建 pending 队列。不得为了恢复投递而关闭该保护或把 unknown 改回 pending。
 
-当前 Worker 只支持 publisher-postback-v1 参数模板，且尚无认证凭据引用的解析/注入器。若快照包含认证引用或不支持的模板版本，Worker 会 fail-closed 停车，不会忽略认证配置继续发送。
+当前 Worker/Forwarder 支持 publisher-postback-v1 参数模板，并通过独立凭据文件按 credential ref/version 解析认证 Header；认证请求强制 HTTPS、校验凭据指纹且禁止重定向。若认证引用缺失、版本不存在、指纹不匹配或模板版本不支持，Worker 会 fail-closed 停车，不会忽略认证配置继续发送。
 
 ## 密钥格式
 
@@ -38,4 +38,4 @@ python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_b
 
 ## 上线限制
 
-该提交只提供目标配置加密冻结的第一阶段。双人审批、独立受控补发 attempt/outbox、并发租约和真实下游对账仍未完成。当前不得对 unknown 开放补发。数据库迁移必须先在备份副本/预生产演练，不能直接对生产执行。
+目标配置加密、凭据版本化解析、双人审批、独立受控补发 attempt/outbox 和 fenced Worker 已进入 main，但生产开关仍默认关闭。conversion/click 来源完整性目前依赖 SECRET_KEY 派生的 HMAC 指纹；SECRET_KEY 轮换会使历史指纹验证 fail-closed，必须先制定兼容轮换策略。真实下游对账、故障注入和生产迁移仍未完成。数据库迁移必须先在备份副本/预生产演练，不能直接对生产执行。
