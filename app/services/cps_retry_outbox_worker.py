@@ -116,8 +116,12 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
                 or_(
                     CPSForwardRetryOutbox.lease_token.is_(None),
                     func.length(CPSForwardRetryOutbox.lease_token) != 32,
+                    CPSForwardRetryOutbox.lease_owner.is_(None),
+                    CPSForwardRetryOutbox.fencing_epoch <= 0,
                     CPSForwardRetryOutbox.lease_expires_at.is_(None),
                     CPSForwardRetryOutbox.lease_expires_at <= get_app_now_sql_expression(),
+                    CPSForwardRetryOutbox.dispatch_deadline_at.is_(None),
+                    CPSForwardRetryOutbox.dispatch_deadline_at <= get_app_now_sql_expression(),
                 ),
             )
             .with_for_update(skip_locked=True)
@@ -213,7 +217,7 @@ async def _claim_next_outbox() -> tuple[int, int, int, str, str, int] | None:
                     reason="attempt 已有 dispatch_count；拒绝第二次 HTTP，转人工核对",
                 ))
                 await db.commit()
-                return (-2, -1, -1, "")
+                return (-2, -1, -1, "", "", 0)
             if not cps_retry_attempt_matches_decision(attempt, decision, latest_review):
                 outbox.status = "failed"
                 outbox.lease_token = None
@@ -232,7 +236,7 @@ async def _claim_next_outbox() -> tuple[int, int, int, str, str, int] | None:
                 ))
                 await db.commit()
                 logger.warning("CPS retry Outbox preflight rejected: outbox_id=%s", outbox_id)
-                return (-1, -1, -1, "")
+                return (-1, -1, -1, "", "", 0)
 
             token = secrets.token_hex(16)
             owner = _worker_lease_owner()
