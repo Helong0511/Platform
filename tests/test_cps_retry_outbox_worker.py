@@ -1,0 +1,43 @@
+"""CPS 受控补发 Outbox Worker 开关与参数测试。"""
+import pytest
+
+from app.services.cps_retry_outbox_worker import (
+    cps_retry_outbox_worker_enabled,
+    process_cps_retry_outbox_batch,
+)
+
+
+def test_controlled_retry_worker_is_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("CPS_CONTROLLED_RETRY_WORKER_ENABLED", raising=False)
+    assert cps_retry_outbox_worker_enabled() is False
+
+
+@pytest.mark.parametrize("value", ["1", "true", "TRUE", "yes", "on"])
+def test_controlled_retry_worker_requires_explicit_true_value(monkeypatch, value):
+    monkeypatch.setenv("CPS_CONTROLLED_RETRY_WORKER_ENABLED", value)
+    assert cps_retry_outbox_worker_enabled() is True
+
+
+@pytest.mark.asyncio
+async def test_disabled_worker_does_not_open_database(monkeypatch):
+    monkeypatch.delenv("CPS_CONTROLLED_RETRY_WORKER_ENABLED", raising=False)
+
+    class _UnexpectedDatabaseUse:
+        def __call__(self, *args, **kwargs):
+            raise AssertionError("disabled CPS retry worker must not access database")
+
+    import app.services.cps_retry_outbox_worker as worker
+    monkeypatch.setattr(worker, "AsyncSessionLocal", _UnexpectedDatabaseUse())
+
+    stats = await process_cps_retry_outbox_batch(batch_size=1)
+    assert stats["enabled"] == 0
+    assert stats["claimed"] == 0
+    assert stats["sent"] == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_rejects_unbounded_batch_size():
+    with pytest.raises(ValueError):
+        await process_cps_retry_outbox_batch(batch_size=0)
+    with pytest.raises(ValueError):
+        await process_cps_retry_outbox_batch(batch_size=6)
