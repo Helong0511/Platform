@@ -4,6 +4,7 @@ from app.services.cps_forwarding import (
     _amount_snapshot,
     _event_publisher_identity,
     _volume_deducted,
+    cps_decision_matches_conversion,
 )
 
 
@@ -68,3 +69,48 @@ def test_cps_full_amount_deduction_produces_explicit_zero():
 def test_cps_four_decimal_currency_precision():
     _, final = _amount_snapshot(Decimal("1.234567"), True, Decimal("0.1"), "CLF")
     assert final == Decimal("1.111100")
+
+
+def test_cps_decision_must_match_conversion_and_both_pair_endpoints():
+    conversion = Conversion()
+    conversion.advertiser_id = 1
+    decision = type("Decision", (), {
+        "platform": "network-a",
+        "conversion_id": "conversion-123",
+        "event_name": "purchase",
+        "advertiser_id": 1,
+        "publisher_id": 101,
+    })()
+
+    assert cps_decision_matches_conversion(decision, conversion, 101) is True
+    assert cps_decision_matches_conversion(decision, conversion, 202) is False
+
+    decision.conversion_id = "another-conversion"
+    assert cps_decision_matches_conversion(decision, conversion, 101) is False
+    decision.conversion_id = "conversion-123"
+
+    decision.platform = "another-network"
+    assert cps_decision_matches_conversion(decision, conversion, 101) is False
+    decision.platform = "network-a"
+
+    decision.event_name = "refund"
+    assert cps_decision_matches_conversion(decision, conversion, 101) is False
+    decision.event_name = "purchase"
+
+    decision.advertiser_id = 2
+    assert cps_decision_matches_conversion(decision, conversion, 101) is False
+
+
+def test_cps_decision_uses_trusted_click_advertiser_when_conversion_snapshot_is_empty():
+    conversion = Conversion()
+    conversion.advertiser_id = None
+    decision = type("Decision", (), {
+        "platform": "network-a",
+        "conversion_id": "conversion-123",
+        "event_name": "purchase",
+        "advertiser_id": 9,
+        "publisher_id": 101,
+    })()
+
+    assert cps_decision_matches_conversion(decision, conversion, 101, advertiser_id=9) is True
+    assert cps_decision_matches_conversion(decision, conversion, 101) is False
