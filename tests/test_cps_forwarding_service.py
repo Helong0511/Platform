@@ -304,3 +304,23 @@ def test_cps_worker_only_allows_forward_pending_decisions(decision, status, allo
         value = SimpleNamespace(decision=decision, forward_status=status)
 
     assert cps_decision_allows_delivery(value) is allowed
+
+
+@pytest.mark.asyncio
+async def test_cps_target_fingerprint_unavailable_is_parked_before_queue_creation(monkeypatch):
+    monkeypatch.setattr(settings, "SECRET_KEY", "")
+    configs = [_config(1, 11)]
+    db = _FakeSession([configs], {11: _publisher(11)})
+
+    queued = await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})
+
+    decisions = [item for item in db.added if isinstance(item, CPSForwardDecision)]
+    queue_rows = [item for item in db.added if isinstance(item, PostbackForwardQueue)]
+    assert queued == 0
+    assert len(decisions) == 1
+    assert decisions[0].forward_status == "unknown"
+    import json
+    snapshot = json.loads(decisions[0].rule_snapshot)
+    assert snapshot["publisher_target_fingerprint"] == ""
+    assert snapshot["publisher_target_fingerprint_state"] == "unavailable_parked"
+    assert queue_rows == []
