@@ -17,7 +17,13 @@ from app.core.database import AsyncSessionLocal
 from app.core.postback.forwarder import PostbackForwarder
 from app.core.postback.transformers.click_associator import ClickAssociator
 from app.core.utils import get_app_now_sql_expression
-from app.models.models import PostbackForwardQueue, PostbackForwardLog, PostbackConversion
+from app.models.models import (
+    PostbackForwardQueue,
+    PostbackForwardLog,
+    PostbackConversion,
+    CPSForwardDecision,
+)
+from app.services.cps_forwarding import cps_decision_requires_manual_review
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +220,29 @@ async def process_single_task(db: AsyncSession, task: PostbackForwardQueue, *, l
 
 async def _schedule_or_drop_retry(db: AsyncSession, task: PostbackForwardQueue, lease_token: str) -> bool:
     """仅当前有效租约可安排退避或移除超限任务。"""
+    # CPS unknown 代表请求可能已被下游处理；保留决策审计记录并移出自动队列。
+    # 不允许把超时/进程崩溃窗口当成普通失败再次发送。
+    if getattr(task, "cps_decision_id", None) is not None:
+        decision = await db.get(CPSForwardDecision, task.cps_decision_id)
+        if cps_decision_requires_manual_review(decision):
+            db_now = get_app_now_sql_expression()
+            parked = await db.execute(
+                delete(PostbackForwardQueue).where(
+                    PostbackForwardQueue.id == task.id,
+                    PostbackForwardQueue.lease_token == lease_token,
+                    PostbackForwardQueue.lease_expires_at > db_now,
+                )
+            )
+            await db.commit()
+            if parked.rowcount == 1:
+                logger.critical(
+                    "CPS 投递结果未知，已停止自动重发并保留决策供人工核对：queue_id=%s decision_id=%s",
+                    task.id,
+                    task.cps_decision_id,
+                )
+                return True
+            return False
+
     db_now = get_app_now_sql_expression()
     owned = and_(
         PostbackForwardQueue.id == task.id,
