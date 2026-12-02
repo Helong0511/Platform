@@ -203,7 +203,9 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
             db.add(existing)
             await db.flush()
 
-        if existing.decision != "forward" or existing.forward_status == "skipped":
+        # 已进入 sent/unknown/failed/skipped 的决策都是终态或人工处置态。
+        # 只有首次 pending 决策允许创建/恢复队列，避免上游重复通知重新生成已停车任务。
+        if existing.decision != "forward" or existing.forward_status != "pending":
             continue
 
         queue_exists = (await db.execute(
