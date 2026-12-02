@@ -89,3 +89,77 @@ class CPSForwardReviewAudit(Base):
         Index("idx_cps_review_decision_created", "decision_id", "created_at"),
         Index("idx_cps_review_actor_created", "actor_user_id", "created_at"),
     )
+
+
+
+class CPSForwardRetryAttempt(Base):
+    """CPS unknown 受控补发申请；保存不可变金额与加密目标快照。"""
+    __tablename__ = "cps_forward_retry_attempts"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    decision_id = Column(BigInteger, ForeignKey("cps_forward_decisions.id", ondelete="RESTRICT"), nullable=False)
+    attempt_number = Column(Integer, nullable=False)
+    request_key = Column(String(64), nullable=False)
+    requested_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    approved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    status = Column(String(24), nullable=False, default="awaiting_approval", server_default=text("'awaiting_approval'"))
+    reason = Column(String(1000), nullable=False)
+    evidence_reference = Column(String(500), nullable=False)
+    approval_reason = Column(String(1000), nullable=True)
+    target_snapshot_ciphertext = Column(Text, nullable=False)
+    target_snapshot_key_version = Column(String(32), nullable=False)
+    target_fingerprint = Column(String(64), nullable=False)
+    publisher_config_version = Column(BigInteger, nullable=False)
+    final_amount = Column(Numeric(24, 6), nullable=False)
+    currency = Column(String(10), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=get_app_now_naive)
+    approved_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, nullable=False, default=get_app_now_naive, onupdate=get_app_now_naive)
+
+    __table_args__ = (
+        UniqueConstraint("decision_id", "attempt_number", name="uq_cps_retry_attempt_number"),
+        UniqueConstraint("decision_id", "request_key", name="uq_cps_retry_attempt_request_key"),
+        CheckConstraint("status IN ('awaiting_approval', 'approved', 'rejected', 'sent', 'failed', 'unknown')", name="chk_cps_retry_attempt_status"),
+        Index("idx_cps_retry_attempt_status_created", "status", "created_at"),
+        Index("idx_cps_retry_attempt_requester_created", "requested_by_user_id", "created_at"),
+    )
+
+
+class CPSForwardRetryOutbox(Base):
+    """双人审批通过后写入的独立补发 Outbox；当前没有发送 Worker。"""
+    __tablename__ = "cps_forward_retry_outbox"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    attempt_id = Column(BigInteger, ForeignKey("cps_forward_retry_attempts.id", ondelete="RESTRICT"), nullable=False)
+    status = Column(String(24), nullable=False, default="pending", server_default=text("'pending'"))
+    available_at = Column(DateTime, nullable=False, default=get_app_now_naive)
+    lease_token = Column(String(32), nullable=True)
+    lease_expires_at = Column(DateTime, nullable=True)
+    dispatch_count = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    created_at = Column(DateTime, nullable=False, default=get_app_now_naive)
+    updated_at = Column(DateTime, nullable=False, default=get_app_now_naive, onupdate=get_app_now_naive)
+
+    __table_args__ = (
+        UniqueConstraint("attempt_id", name="uq_cps_retry_outbox_attempt"),
+        CheckConstraint("status IN ('pending', 'processing', 'sent', 'failed', 'unknown')", name="chk_cps_retry_outbox_status"),
+        Index("idx_cps_retry_outbox_claim", "status", "available_at", "id"),
+        Index("idx_cps_retry_outbox_lease", "status", "lease_expires_at"),
+    )
+
+
+class CPSForwardRetryAudit(Base):
+    """CPS 补发申请/审批的追加式审计证据。"""
+    __tablename__ = "cps_forward_retry_audits"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    attempt_id = Column(BigInteger, ForeignKey("cps_forward_retry_attempts.id", ondelete="RESTRICT"), nullable=False)
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    action = Column(String(24), nullable=False)
+    reason = Column(String(1000), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=get_app_now_naive)
+
+    __table_args__ = (
+        CheckConstraint("action IN ('requested', 'approved', 'rejected')", name="chk_cps_retry_audit_action"),
+        Index("idx_cps_retry_audit_attempt_created", "attempt_id", "created_at"),
+        Index("idx_cps_retry_audit_actor_created", "actor_user_id", "created_at"),
+    )
