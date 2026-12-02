@@ -34,6 +34,14 @@ CPS_RETRY_OUTBOX_DEFAULT_BATCH_SIZE = 1
 CPS_RETRY_OUTBOX_MAX_BATCH_SIZE = 5
 
 
+def _worker_lease_owner() -> str:
+    configured = os.getenv("CPS_CONTROLLED_RETRY_WORKER_ID", "").strip()
+    candidate = configured or f"worker-{os.getpid()}"
+    if not (1 <= len(candidate) <= 128) or any(ord(ch) < 33 or ord(ch) > 126 for ch in candidate):
+        candidate = f"worker-{os.getpid()}"
+    return candidate
+
+
 def cps_retry_outbox_worker_enabled() -> bool:
     """生产默认关闭；完成迁移、凭据/目标配置和验收后才显式开启。"""
     return os.getenv("CPS_CONTROLLED_RETRY_WORKER_ENABLED", "").strip().lower() in {
@@ -67,8 +75,12 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
             or_(
                 CPSForwardRetryOutbox.lease_token.is_(None),
                 func.length(CPSForwardRetryOutbox.lease_token) != 32,
+                CPSForwardRetryOutbox.lease_owner.is_(None),
+                CPSForwardRetryOutbox.fencing_epoch <= 0,
                 CPSForwardRetryOutbox.lease_expires_at.is_(None),
                 CPSForwardRetryOutbox.lease_expires_at <= get_app_now_sql_expression(),
+                CPSForwardRetryOutbox.dispatch_deadline_at.is_(None),
+                CPSForwardRetryOutbox.dispatch_deadline_at <= get_app_now_sql_expression(),
             ),
         )
         .order_by(CPSForwardRetryOutbox.id.asc())
@@ -133,12 +145,15 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
             reason=audit_reason,
         ))
         outbox.lease_token = None
+        outbox.lease_owner = None
         outbox.lease_expires_at = None
+        outbox.heartbeat_at = None
+        outbox.dispatch_deadline_at = None
 
     return sent_count, unknown_count
 
 
-async def _claim_next_outbox() -> tuple[int, int, int, str] | None:
+async def _claim_next_outbox() -> tuple[int, int, int, str, str, int] | None:
     """每次只 claim 一条；先锁 decision，再锁 attempt/outbox。"""
     async with AsyncSessionLocal() as db:
         candidates = (await db.execute(
@@ -185,7 +200,10 @@ async def _claim_next_outbox() -> tuple[int, int, int, str] | None:
             if int(outbox.dispatch_count or 0) != 0:
                 outbox.status = "unknown"
                 outbox.lease_token = None
+                outbox.lease_owner = None
                 outbox.lease_expires_at = None
+                outbox.heartbeat_at = None
+                outbox.dispatch_deadline_at = None
                 attempt.status = "unknown"
                 db.add(CPSForwardRetryAudit(
                     attempt_id=attempt.id,
@@ -199,7 +217,10 @@ async def _claim_next_outbox() -> tuple[int, int, int, str] | None:
             if not cps_retry_attempt_matches_decision(attempt, decision, latest_review):
                 outbox.status = "failed"
                 outbox.lease_token = None
+                outbox.lease_owner = None
                 outbox.lease_expires_at = None
+                outbox.heartbeat_at = None
+                outbox.dispatch_deadline_at = None
                 if attempt.status in {"approved", "awaiting_approval"}:
                     attempt.status = "failed"
                 db.add(CPSForwardRetryAudit(
@@ -214,11 +235,34 @@ async def _claim_next_outbox() -> tuple[int, int, int, str] | None:
                 return (-1, -1, -1, "")
 
             token = secrets.token_hex(16)
+            owner = _worker_lease_owner()
+            epoch = int(outbox.fencing_epoch or 0) + 1
+            if epoch > 9223372036854775807:
+                outbox.status = "unknown"
+                outbox.lease_token = None
+                outbox.lease_owner = None
+                outbox.lease_expires_at = None
+                outbox.heartbeat_at = None
+                outbox.dispatch_deadline_at = None
+                attempt.status = "unknown"
+                db.add(CPSForwardRetryAudit(
+                    attempt_id=attempt.id,
+                    actor_user_id=None,
+                    actor_type="system",
+                    action="unknown",
+                    reason="fencing epoch 达到安全上限；拒绝继续领取并停车人工处理",
+                ))
+                await db.commit()
+                return (-2, -1, -1, "", "", 0)
             outbox.status = "processing"
             outbox.lease_token = token
+            outbox.lease_owner = owner
+            outbox.fencing_epoch = epoch
+            outbox.heartbeat_at = get_app_now_sql_expression()
             outbox.lease_expires_at = get_app_now_sql_expression(CPS_RETRY_OUTBOX_LEASE_SECONDS)
+            outbox.dispatch_deadline_at = get_app_now_sql_expression(CPS_RETRY_OUTBOX_LEASE_SECONDS)
             outbox.dispatch_count = int(outbox.dispatch_count or 0) + 1
-            claimed = (int(outbox.id), int(attempt.id), int(decision.id), token)
+            claimed = (int(outbox.id), int(attempt.id), int(decision.id), token, owner, epoch)
             await db.commit()
             return claimed
 
@@ -250,6 +294,8 @@ async def _process_claimed_outbox(
     attempt_id: int,
     decision_id: int,
     lease_token: str,
+    lease_owner: str,
+    fencing_epoch: int,
 ) -> str:
     """发送前按统一锁顺序复核；HTTP 由原 CPS Forwarder 执行。"""
     from app.core.postback.forwarder import PostbackForwarder
@@ -273,7 +319,10 @@ async def _process_claimed_outbox(
                 CPSForwardRetryOutbox.attempt_id == attempt_id,
                 CPSForwardRetryOutbox.status == "processing",
                 CPSForwardRetryOutbox.lease_token == lease_token,
+                CPSForwardRetryOutbox.lease_owner == lease_owner,
+                CPSForwardRetryOutbox.fencing_epoch == fencing_epoch,
                 CPSForwardRetryOutbox.lease_expires_at > get_app_now_sql_expression(),
+                CPSForwardRetryOutbox.dispatch_deadline_at > get_app_now_sql_expression(),
             )
             .with_for_update()
         )
@@ -308,6 +357,8 @@ async def _process_claimed_outbox(
             cps_decision_id=decision_id,
             cps_retry_attempt_id=attempt_id,
             cps_retry_lease_token=lease_token,
+            cps_retry_lease_owner=lease_owner,
+            cps_retry_fencing_epoch=fencing_epoch,
         )
         await db.commit()
         if result is None:
@@ -327,6 +378,8 @@ async def _finalize_outbox(
     outbox_id: int,
     attempt_id: int,
     lease_token: str,
+    lease_owner: str,
+    fencing_epoch: int,
     outcome: str,
 ) -> bool:
     """只允许持有原 lease token 且 lease 未过期的 Worker 完成。"""
@@ -358,7 +411,10 @@ async def _finalize_outbox(
                 CPSForwardRetryOutbox.attempt_id == attempt_id,
                 CPSForwardRetryOutbox.status == "processing",
                 CPSForwardRetryOutbox.lease_token == lease_token,
+                CPSForwardRetryOutbox.lease_owner == lease_owner,
+                CPSForwardRetryOutbox.fencing_epoch == fencing_epoch,
                 CPSForwardRetryOutbox.lease_expires_at > get_app_now_sql_expression(),
+                CPSForwardRetryOutbox.dispatch_deadline_at > get_app_now_sql_expression(),
             )
             .with_for_update()
         )
@@ -382,7 +438,10 @@ async def _finalize_outbox(
             reason=audit_reason,
         ))
         outbox.lease_token = None
+        outbox.lease_owner = None
         outbox.lease_expires_at = None
+        outbox.heartbeat_at = None
+        outbox.dispatch_deadline_at = None
         await db.commit()
         return True
 
@@ -420,7 +479,7 @@ async def process_cps_retry_outbox_batch(
         claim = await _claim_next_outbox()
         if claim is None:
             break
-        outbox_id, attempt_id, decision_id, token = claim
+        outbox_id, attempt_id, decision_id, token, owner, epoch = claim
         if outbox_id == -2:
             stats["unknown"] += 1
             continue
@@ -430,7 +489,7 @@ async def process_cps_retry_outbox_batch(
         stats["claimed"] += 1
         try:
             outcome = await _process_claimed_outbox(
-                outbox_id, attempt_id, decision_id, token
+                outbox_id, attempt_id, decision_id, token, owner, epoch
             )
         except Exception as exc:
             # 发送调用抛错时无法证明下游未处理；除非数据库已持久化 sent，否则停车 unknown。
@@ -445,6 +504,8 @@ async def process_cps_retry_outbox_batch(
             outbox_id=outbox_id,
             attempt_id=attempt_id,
             lease_token=token,
+            lease_owner=owner,
+            fencing_epoch=epoch,
             outcome=outcome,
         )
         if not finalized:
