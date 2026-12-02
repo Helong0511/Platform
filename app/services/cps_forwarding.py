@@ -48,12 +48,10 @@ def cps_decision_requires_manual_review(decision) -> bool:
 
 
 def cps_delivery_result_status(final_success: bool, status_code: int | None) -> str:
-    """区分确定成功、确定失败与可能已被下游处理的未知结果。"""
+    """CPS 非成功结果一律停车；HTTP 状态码不足以证明业务副作用绝未发生。"""
     if final_success:
         return "sent"
-    if status_code is None or status_code <= 0 or status_code >= 500:
-        return "unknown"
-    return "failed"
+    return "unknown"
 
 
 def _event_publisher_identity(conversion, advertiser_id: int, publisher_id: int) -> tuple[str, str, str, int, int]:
