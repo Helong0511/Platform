@@ -343,7 +343,7 @@
 import { ref, reactive, computed, onMounted, nextTick, watch, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Search, Refresh, DataAnalysis, Download } from '@element-plus/icons-vue'
-import { getDeductionStats } from '@/api/deduction'
+import { getDeductionStats, exportDeductionStats } from '@/api/deduction'
 import { getAdvertisers } from '@/api/advertiser'
 import { getOffers } from '@/api/offer'
 import { getPublishers } from '@/api/publisher'
