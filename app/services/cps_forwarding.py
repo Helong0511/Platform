@@ -108,6 +108,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
             amount_ratio = configured_amount_ratio if config.enable_amount_deduction else Decimal("0")
             is_volume_deducted = _volume_deducted(identity, volume_ratio)
             currency = str(getattr(conversion, "currency", None) or "USD").upper()
+            currency_source = str(getattr(conversion, "currency_source", None) or "system_fallback_usd")
             deducted_amount, final_amount = _amount_snapshot(
                 original_amount, bool(config.enable_amount_deduction), amount_ratio, currency
             )
@@ -126,6 +127,8 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 "amount_deduction_ratio": str(configured_amount_ratio),
                 "effective_amount_deduction_ratio": str(amount_ratio),
                 "amount_basis": "post_cpl_conversion_payout",
+                "currency": currency,
+                "currency_source": currency_source,
             }
             existing = CPSForwardDecision(
                 platform=identity[0],
@@ -141,6 +144,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 deducted_amount=deducted_amount,
                 final_amount=final_amount,
                 currency=currency,
+                currency_source=currency_source,
                 volume_deduction_ratio=volume_ratio,
                 amount_deduction_ratio=amount_ratio,
                 rule_snapshot=json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")),

@@ -45,6 +45,7 @@ class CPSForwardDecision(Base):
     deducted_amount = Column(Numeric(24, 6), nullable=False, default=0, server_default=text("0"))
     final_amount = Column(Numeric(24, 6), nullable=False)
     currency = Column(String(10), nullable=False)
+    currency_source = Column(String(100), nullable=False, default="legacy_unknown", server_default=text("'legacy_unknown'"))
     volume_deduction_ratio = Column(Numeric(7, 6), nullable=False, default=0, server_default=text("0"))
     amount_deduction_ratio = Column(Numeric(7, 6), nullable=False, default=0, server_default=text("0"))
     rule_snapshot = Column(Text, nullable=False)
