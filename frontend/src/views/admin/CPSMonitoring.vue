@@ -171,6 +171,8 @@ const reviewForm = reactive({ outcome: '', reason: '', evidence_reference: '' })
 const historyDialogVisible = ref(false);
 const historyLoading = ref(false);
 const reviewHistory = ref([]);
+// 为并发筛选/分页请求分配序号，避免较早的慢请求覆盖最新查询结果。
+let activeLoadSequence = 0;
 
 function params() {
   return {
@@ -185,17 +187,21 @@ function responseBody(response) {
   return response?.data?.data ? response.data : response;
 }
 async function loadActiveTab() {
+  const requestSequence = ++activeLoadSequence;
   loading.value = true;
   try {
     if (activeTab.value === 'stats') {
       const result = responseBody(await getCpsStats(params()));
+      if (requestSequence !== activeLoadSequence) return;
       statsRows.value = result?.data || [];
     } else if (activeTab.value === 'decisions') {
       const result = responseBody(await getCpsDecisions({ ...params(), page: page.value, page_size: pageSize.value }));
+      if (requestSequence !== activeLoadSequence) return;
       decisionRows.value = result?.data || [];
       decisionTotal.value = Number(result?.total || 0);
     } else if (activeTab.value === 'logs') {
       const result = responseBody(await getCpsForwardLogs({ ...params(), page: page.value, page_size: pageSize.value }));
+      if (requestSequence !== activeLoadSequence) return;
       logRows.value = result?.data || [];
       logTotal.value = Number(result?.total || 0);
     } else {
@@ -204,13 +210,17 @@ async function loadActiveTab() {
         page: unknownPage.value,
         page_size: unknownPageSize.value
       }));
+      if (requestSequence !== activeLoadSequence) return;
       unknownRows.value = result?.data || [];
       unknownTotal.value = Number(result?.total || 0);
     }
   } catch (error) {
-    ElMessage.error(error?.message || '加载 CPS 数据失败');
+    // 过期请求的错误不应覆盖当前查询的反馈。
+    if (requestSequence === activeLoadSequence) {
+      ElMessage.error(error?.message || '加载 CPS 数据失败');
+    }
   } finally {
-    loading.value = false;
+    if (requestSequence === activeLoadSequence) loading.value = false;
   }
 }
 async function refresh() {
@@ -226,6 +236,7 @@ function openReview(row) {
   reviewDialogVisible.value = true;
 }
 async function submitReview() {
+  if (reviewSubmitting.value) return;
   if (!selectedDecision.value || !reviewForm.outcome
       || reviewForm.reason.trim().length < 5
       || reviewForm.evidence_reference.trim().length < 8) {
