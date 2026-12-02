@@ -31,7 +31,11 @@ from app.core.postback.forwarding.success_checker import SuccessChecker
 from app.core.utils import get_app_now_naive
 from app.core.third_party_currency import resolve_currency
 from app.services.telegram_notification_service import TelegramNotificationService
-from app.services.cps_forwarding import cps_decision_matches_conversion
+from app.services.cps_forwarding import (
+    cps_decision_matches_conversion,
+    cps_decision_requires_manual_review,
+    cps_delivery_result_status,
+)
 from app.core.url.url_params_util import (
     build_click_association_payload,
     scalar_query_value,
@@ -221,6 +225,8 @@ class PostbackForwarder:
                 decision_advertiser_id,
             ):
                 raise RuntimeError("CPS 转发决策与当前转化/上下游配对身份不匹配，拒绝发送")
+            if cps_decision_requires_manual_review(cps_decision):
+                raise RuntimeError("CPS 下游投递结果未知，已暂停自动重发，需人工核对下游处理状态")
         if cps_decision and cps_decision.decision == "volume_deducted":
             logger.info("CPS 扣量决策命中，禁止向该渠道发送：conversion_id=%s publisher_id=%s", conversion.id, publisher_id)
             return None
@@ -342,6 +348,14 @@ class PostbackForwarder:
         logger.info(f"=== 发送 HTTP 请求 ===")
         logger.info("开始向配置的下游主机发送请求")
         
+        # CPS 发送前先持久化 unknown 标记：若进程在 HTTP 前后崩溃，恢复 Worker 会暂停自动重发。
+        # 这是保守的 at-most-once 保护；可能牺牲自动补发，但避免超时/崩溃窗口造成重复结算。
+        if cps_decision:
+            cps_decision.forward_status = "unknown"
+            cps_decision.updated_at = get_app_now_naive()
+            await db.commit()
+            await db.refresh(cps_decision)
+
         # 发送 HTTP 请求
         success, status_code, response_content = await HttpClient.send_request(
             url=final_url,
@@ -394,8 +408,9 @@ class PostbackForwarder:
         # 添加到数据库
         db.add(forward_log)
         if cps_decision:
-            cps_decision.forward_status = (
-                "sent" if final_success else ("unknown" if status_code is None else "failed")
+            cps_decision.forward_status = cps_delivery_result_status(
+                final_success,
+                status_code,
             )
             cps_decision.updated_at = get_app_now_naive()
         await db.flush()

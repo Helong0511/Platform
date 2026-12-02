@@ -110,3 +110,25 @@ def test_cps_decision_uses_click_advertiser_fallback_only_when_conversion_missin
     conversion.advertiser_id = None
     assert cps_decision_matches_conversion(Decision(), conversion, 101, 1)
     assert not cps_decision_matches_conversion(Decision(), conversion, 101, None)
+
+
+def test_cps_delivery_result_marks_transport_and_server_errors_unknown():
+    from app.services.cps_forwarding import cps_delivery_result_status
+
+    assert cps_delivery_result_status(True, 200) == "sent"
+    assert cps_delivery_result_status(False, 0) == "unknown"
+    assert cps_delivery_result_status(False, None) == "unknown"
+    assert cps_delivery_result_status(False, 503) == "unknown"
+    assert cps_delivery_result_status(False, 429) == "failed"
+    assert cps_delivery_result_status(False, 400) == "failed"
+
+
+def test_cps_unknown_decision_requires_manual_review_before_retry():
+    from types import SimpleNamespace
+
+    from app.services.cps_forwarding import cps_decision_requires_manual_review
+
+    assert cps_decision_requires_manual_review(SimpleNamespace(forward_status="unknown"))
+    assert not cps_decision_requires_manual_review(SimpleNamespace(forward_status="failed"))
+    assert not cps_decision_requires_manual_review(SimpleNamespace(forward_status="pending"))
+    assert not cps_decision_requires_manual_review(None)

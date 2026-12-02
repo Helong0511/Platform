@@ -42,6 +42,20 @@ def cps_decision_matches_conversion(
         return False
 
 
+def cps_decision_requires_manual_review(decision) -> bool:
+    """未知投递结果不能自动重发，必须先人工核对下游是否已处理。"""
+    return decision is not None and getattr(decision, "forward_status", None) == "unknown"
+
+
+def cps_delivery_result_status(final_success: bool, status_code: int | None) -> str:
+    """区分确定成功、确定失败与可能已被下游处理的未知结果。"""
+    if final_success:
+        return "sent"
+    if status_code is None or status_code <= 0 or status_code >= 500:
+        return "unknown"
+    return "failed"
+
+
 def _event_publisher_identity(conversion, advertiser_id: int, publisher_id: int) -> tuple[str, str, str, int, int]:
     return (
         str(conversion.platform or ""),
