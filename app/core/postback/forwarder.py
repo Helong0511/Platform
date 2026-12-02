@@ -309,7 +309,7 @@ class PostbackForwarder:
                 raise RuntimeError("CPS 转发决策与当前转化/上下游配对身份不匹配，拒绝发送")
             # 普通 Worker 只允许首次 forward/pending。unknown 只能通过双人审批后的独立 Outbox，
             # 并在当前有效租约内显式传入 attempt ID + lease token 才能进入受控补发路径。
-            if cps_retry_attempt_id is not None or cps_retry_lease_token is not None:
+            if cps_retry_attempt_id is not None or cps_retry_lease_token is not None or cps_retry_lease_owner is not None or cps_retry_fencing_epoch is not None:
                 if (
                     cps_retry_attempt_id is None
                     or cps_retry_lease_token is None
@@ -318,6 +318,8 @@ class PostbackForwarder:
                     or int(cps_retry_fencing_epoch) < 1
                     or not cps_decision_requires_manual_review(cps_decision)
                     or len(cps_retry_lease_token) != 32
+                    or not (1 <= len(cps_retry_lease_owner) <= 128)
+                    or any(ord(ch) < 33 or ord(ch) > 126 for ch in cps_retry_lease_owner)
                 ):
                     raise RuntimeError("CPS 受控补发租约参数无效，拒绝发送")
                 try:
