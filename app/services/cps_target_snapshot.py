@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import secrets
+from urllib.parse import urlsplit
 from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -81,6 +82,10 @@ def encrypt_target_snapshot(publisher: Any, target_fingerprint: str, idempotency
     }
     if not snapshot["url"] or snapshot["method"] not in {"GET", "POST"}:
         return None
+    if auth_ref:
+        parsed_target = urlsplit(snapshot["url"])
+        if parsed_target.scheme.lower() != "https" or parsed_target.username or parsed_target.password:
+            return None
     plaintext = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     nonce = secrets.token_bytes(12)
     aad = _AAD_PREFIX + idempotency_key.encode("ascii")
