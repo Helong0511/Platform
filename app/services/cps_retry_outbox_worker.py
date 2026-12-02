@@ -57,6 +57,7 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
         .where(
             CPSForwardRetryOutbox.status == "processing",
             or_(
+                CPSForwardRetryOutbox.lease_token.is_(None),
                 CPSForwardRetryOutbox.lease_expires_at.is_(None),
                 CPSForwardRetryOutbox.lease_expires_at <= get_app_now_sql_expression(),
             ),
@@ -92,6 +93,7 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
                 CPSForwardRetryOutbox.id == outbox_id,
                 CPSForwardRetryOutbox.status == "processing",
                 or_(
+                    CPSForwardRetryOutbox.lease_token.is_(None),
                     CPSForwardRetryOutbox.lease_expires_at.is_(None),
                     CPSForwardRetryOutbox.lease_expires_at <= get_app_now_sql_expression(),
                 ),
