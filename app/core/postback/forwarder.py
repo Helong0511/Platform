@@ -38,6 +38,7 @@ from app.services.cps_forwarding import (
     cps_delivery_result_status,
     cps_publisher_target_fingerprint,
     cps_conversion_source_fingerprint,
+    cps_click_association_fingerprint,
 )
 from app.core.url.url_params_util import (
     build_click_association_payload,
@@ -279,6 +280,29 @@ class PostbackForwarder:
                     publisher_id,
                 )
                 raise RuntimeError("CPS 转化源数据与首次决策快照不一致，已停车并需人工核对")
+
+        # CPS 点击归因上下文（包括 url_params）必须与首次决策一致；变化或摘要缺失均停车。
+        if cps_decision is not None:
+            try:
+                decision_snapshot = json.loads(cps_decision.rule_snapshot or "{}")
+            except (TypeError, ValueError):
+                decision_snapshot = {}
+            expected_click_association = str(
+                decision_snapshot.get("click_association_fingerprint") or ""
+            )
+            actual_click_association = cps_click_association_fingerprint(
+                click_association_data, publisher_id
+            )
+            if not expected_click_association or expected_click_association != actual_click_association:
+                cps_decision.forward_status = "unknown"
+                cps_decision.updated_at = get_app_now_naive()
+                await db.commit()
+                logger.critical(
+                    "CPS 点击归因上下文与首次决策摘要不一致或摘要缺失，已在 HTTP 前停车：decision_id=%s publisher_id=%s",
+                    cps_decision.id,
+                    publisher_id,
+                )
+                raise RuntimeError("CPS 点击归因上下文与首次决策快照不一致，已停车并需人工核对")
 
         # CPS 决策必须绑定首次决策时的下游目标配置指纹；缺失或变化均停车。
         # 旧决策没有该指纹时不猜测目标，避免配置轮换后把历史转化发往新地址。

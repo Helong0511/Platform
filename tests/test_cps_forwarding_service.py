@@ -9,6 +9,7 @@ from app.services.cps_forwarding import (
     enqueue_cps_forward_targets,
     cps_publisher_target_fingerprint,
     cps_conversion_source_fingerprint,
+    cps_click_association_fingerprint,
     cps_decision_allows_delivery,
 )
 
@@ -114,6 +115,7 @@ async def test_cps_fans_out_to_each_active_publisher_with_independent_amount_sna
     import json
     assert all(len(json.loads(item.rule_snapshot)["publisher_target_fingerprint"]) == 64 for item in decisions)
     assert all(len(json.loads(item.rule_snapshot)["conversion_source_fingerprint"]) == 64 for item in decisions)
+    assert all(len(json.loads(item.rule_snapshot)["click_association_fingerprint"]) == 64 for item in decisions)
     assert all('"currency_source":"upstream_payload"' in item.rule_snapshot for item in decisions)
 
 
@@ -179,6 +181,34 @@ def test_cps_conversion_source_fingerprint_is_keyed_and_fails_closed_without_key
     assert cps_conversion_source_fingerprint(original) != first
     monkeypatch.setattr(settings, "SECRET_KEY", "")
     assert cps_conversion_source_fingerprint(original) == ""
+
+
+
+def test_cps_click_association_fingerprint_detects_url_params_and_attribution_changes(monkeypatch):
+    monkeypatch.setattr(settings, "SECRET_KEY", "test-secret-key-with-at-least-32-characters")
+    original = {
+        "click_id": "click-1",
+        "advertiser_id": 9,
+        "offer_id": 31,
+        "publisher_id": 11,
+        "short_link_id": 7,
+        "url_params": {"sub_id": ["alpha"], "click_id": ["click-1"]},
+    }
+    fingerprint = cps_click_association_fingerprint(original, 11)
+
+    changed_params = {**original, "url_params": {"sub_id": ["beta"], "click_id": ["click-1"]}}
+    assert cps_click_association_fingerprint(changed_params, 11) != fingerprint
+
+    changed_offer = {**original, "offer_id": 32}
+    assert cps_click_association_fingerprint(changed_offer, 11) != fingerprint
+
+    changed_target = cps_click_association_fingerprint(original, 22)
+    assert changed_target != fingerprint
+
+
+def test_cps_click_association_fingerprint_fails_closed_without_key(monkeypatch):
+    monkeypatch.setattr(settings, "SECRET_KEY", "")
+    assert cps_click_association_fingerprint({"url_params": {"sub_id": ["x"]}}, 11) == ""
 
 
 def test_cps_publisher_target_fingerprint_changes_when_delivery_configuration_changes():
