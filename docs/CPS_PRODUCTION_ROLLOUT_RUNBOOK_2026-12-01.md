@@ -261,11 +261,11 @@ LIMIT 100;
 4. 执行前两项 CPS retry migration 后再执行 fencing migration；fencing CHECK 会拒绝缺少 owner/epoch/heartbeat/deadline 的旧 processing 行并中止迁移。
 5. 验证 manifest checksum、字段类型、CHECK 实际 enforced 状态及 pending/processing/terminal 状态转换。
 6. 预生产环境先用隔离下游验证申请、双人审批、发送前校验、成功/失败/unknown、过期租约停车及系统审计；不得使用真实财务事件做破坏性测试。
-7. 只有在完整 conversion/click attribution 请求快照、真实下游幂等/对账、密钥文件和备份恢复验收完成后，才可由财务与运维负责人共同批准小流量开启。
+7. 只有在 conversion/click attribution HMAC 字段覆盖审计、SECRET_KEY 轮换兼容策略、真实下游幂等/对账、密钥文件和备份恢复验收完成后，才可由财务与运维负责人共同批准小流量开启。
 
 ### 当前明确不具备生产放量条件的事项
 
-- conversion 与 click attribution 的所有动态请求字段尚未全部冻结为不可变快照/版本。
+- conversion/click 来源目前通过 HMAC 指纹绑定、金额/币种由决策快照绑定；上线前仍需逐字段验证 URL 占位符、GET/POST 参数覆盖完整，并制定 SECRET_KEY 轮换兼容策略。
 - 真实 MySQL 多 Worker 并发、崩溃、超时、响应成功但 DB commit 失败的故障注入仍需完成。
 - 尚未完成生产密钥/认证凭据配置、真实下游逐笔对账和生产迁移演练。
 
