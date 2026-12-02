@@ -234,6 +234,7 @@ class PublisherService(BaseService[Publisher]):
             price_discount=publisher_data.get('price_discount', 0.0),
             postback_url=publisher_data.get('postback_url'),
             postback_method=publisher_data.get('postback_method', 'GET'),
+            postback_success_check=publisher_data.get('postback_success_check'),
             client_id=publisher_data.get('client_id'),
             is_active=publisher_data.get('is_active', True)
         )
@@ -283,19 +284,6 @@ class PublisherService(BaseService[Publisher]):
         # 获取渠道
         publisher = await self.get_publisher_by_id(publisher_id, current_user, include_client=False)
 
-        # 与扣量配置写入口共享 scope 锁，避免级联删除财务配置。
-        await lock_deduction_scopes(self.db, [("publisher", publisher_id)])
-        deduction_count = await self.db.execute(
-            select(func.count(ConversionDeductionConfig.id)).where(
-                ConversionDeductionConfig.publisher_id == publisher_id
-            )
-        )
-        if deduction_count.scalar() > 0:
-            raise_api_exception(
-                ErrorCode.OPERATION_FAILED,
-                detail="渠道仍有关联扣量配置，无法删除",
-            )
-
         # 验证Postback URL占位符（如果修改）
         if 'postback_url' in publisher_data and publisher_data['postback_url']:
             is_valid, error_msg = validate_postback_url_placeholders(
@@ -318,7 +306,9 @@ class PublisherService(BaseService[Publisher]):
             publisher.postback_url = publisher_data['postback_url']
         if 'postback_method' in publisher_data:
             publisher.postback_method = publisher_data['postback_method']
-        elif publisher.postback_method is None:
+        if 'postback_success_check' in publisher_data:
+            publisher.postback_success_check = publisher_data['postback_success_check']
+        if 'postback_method' not in publisher_data and publisher.postback_method is None:
             # 如果 postback_method 为 None，设置为默认值 GET
             publisher.postback_method = 'GET'
         if 'client_id' in publisher_data:
@@ -373,6 +363,19 @@ class PublisherService(BaseService[Publisher]):
 
         # 获取渠道
         publisher = await self.get_publisher_by_id(publisher_id, current_user, include_client=False)
+
+        # 与扣量配置写入口共享 scope 锁，避免并发删除财务配置关联中的渠道。
+        await lock_deduction_scopes(self.db, [("publisher", publisher_id)])
+        deduction_count = await self.db.execute(
+            select(func.count(ConversionDeductionConfig.id)).where(
+                ConversionDeductionConfig.publisher_id == publisher_id
+            )
+        )
+        if deduction_count.scalar() > 0:
+            raise_api_exception(
+                ErrorCode.OPERATION_FAILED,
+                detail="渠道仍有关联扣量配置，无法删除",
+            )
 
         # 检查是否有关联的Offer分配
         assignment_count = await self.db.execute(
