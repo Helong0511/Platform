@@ -19,21 +19,24 @@ from datetime import datetime
 from urllib.parse import urlsplit, urlunsplit
 from types import SimpleNamespace
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import (
     PostbackConversion, PostbackForwardLog, PostbackForwardQueue, Publisher,
-    AdminNotificationConfig, CPSForwardDecision
+    AdminNotificationConfig, CPSForwardDecision, CPSForwardRetryAttempt,
+    CPSForwardRetryOutbox, CPSForwardReviewAudit,
 )
 from app.core.postback.forwarding.cache_manager import CacheManager
 from app.core.postback.forwarding.url_builder import UrlBuilder
 from app.core.postback.forwarding.placeholder_resolver import PlaceholderResolver
 from app.core.postback.forwarding.http_client import HttpClient
 from app.core.postback.forwarding.success_checker import SuccessChecker
-from app.core.utils import get_app_now_naive
+from app.core.utils import get_app_now_naive, get_app_now_sql_expression
 from app.core.third_party_currency import resolve_currency
 from app.services.telegram_notification_service import TelegramNotificationService
 from app.services.cps_target_snapshot import decrypt_target_snapshot
+from app.services.cps_retry_approval import cps_retry_attempt_matches_decision
 from app.services.cps_postback_credentials import (
     cps_postback_credential_fingerprint,
     resolve_cps_postback_auth_headers,
@@ -91,6 +94,18 @@ def _cps_target_fingerprint_matches(decision, publisher) -> bool:
         return False
     actual = cps_publisher_target_fingerprint(publisher, version=version)
     return bool(expected and actual and expected == actual)
+
+
+def _cps_target_origin(url: str, *, require_https: bool = False) -> tuple[str, str, Optional[int]]:
+    """解析并冻结 CPS 目标 origin；拒绝 URL userinfo、缺失主机和不安全协议。"""
+    parsed = urlsplit(str(url or ""))
+    scheme = parsed.scheme.lower()
+    hostname = (parsed.hostname or "").lower()
+    if scheme not in {"http", "https"} or not hostname or parsed.username or parsed.password:
+        raise ValueError("CPS target URL origin is invalid")
+    if require_https and scheme != "https":
+        raise ValueError("CPS authenticated target must use HTTPS")
+    return scheme, hostname, parsed.port
 
 
 def _redact_cps_target_url_for_log(url: Optional[str]) -> str:
@@ -184,6 +199,8 @@ class PostbackForwarder:
         click_association: Optional[Dict[str, Any]] = None,
         target_publisher_id: Optional[int] = None,
         cps_decision_id: Optional[int] = None,
+        cps_retry_attempt_id: Optional[int] = None,
+        cps_retry_lease_token: Optional[str] = None,
     ) -> Optional[PostbackForwardLog]:
         """
         将转化数据转发给渠道（Publisher）的 Postback URL
@@ -197,6 +214,9 @@ class PostbackForwarder:
             None：未找到有效渠道或渠道未配置/未启用，未发送请求；
             PostbackForwardLog：已尝试发送并持久化真实下游结果。
         """
+        if (cps_retry_attempt_id is not None or cps_retry_lease_token is not None) and cps_decision_id is None:
+            raise RuntimeError("CPS 受控补发必须绑定原始 decision ID")
+
         logger.info(f"开始转发 Postback 到渠道：conversion_id={conversion.id}")
         
         # 详细日志：开始转发流程
@@ -204,7 +224,7 @@ class PostbackForwarder:
         logger.info("转化记录已加载：record_id=%s", conversion.id)
         logger.info(f"平台: {conversion.platform}")
         logger.info("Click ID 是否存在：present=%s", bool(conversion.click_id))
-        logger.info(f"接收到的 payout: {conversion.payout}")
+        logger.info("接收到 payout 字段：present=%s", conversion.payout is not None)
         
         # ========== 第 1 步：获取渠道信息 ==========
         publisher_id = None  # 渠道 ID
@@ -265,9 +285,15 @@ class PostbackForwarder:
         # CPS 决策按事件和目标 Publisher 绑定；重试/手动补发必须复用已保存快照。
         cps_decision = None
         cps_auth_headers = None
-        cps_auth_expected_origin = None
+        cps_target_expected_origin = None
         if cps_decision_id is not None:
-            cps_decision = await db.get(CPSForwardDecision, cps_decision_id)
+            decision_result = await db.execute(
+                select(CPSForwardDecision)
+                .where(CPSForwardDecision.id == cps_decision_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            cps_decision = decision_result.scalar_one_or_none()
             decision_advertiser_id = (
                 getattr(conversion, "advertiser_id", None)
                 or click_association_data.get("advertiser_id")
@@ -279,9 +305,58 @@ class PostbackForwarder:
                 decision_advertiser_id,
             ):
                 raise RuntimeError("CPS 转发决策与当前转化/上下游配对身份不匹配，拒绝发送")
-            # 队列可能因历史数据、并发或恢复流程残留；绝不能仅凭决策 ID 再次发送。
-            # sent/failed/unknown/skipped 均不得经普通 Worker 触发 HTTP。
-            if not cps_decision_allows_delivery(cps_decision):
+            # 普通 Worker 只允许首次 forward/pending。unknown 只能通过双人审批后的独立 Outbox，
+            # 并在当前有效租约内显式传入 attempt ID + lease token 才能进入受控补发路径。
+            if cps_retry_attempt_id is not None or cps_retry_lease_token is not None:
+                if (
+                    cps_retry_attempt_id is None
+                    or cps_retry_lease_token is None
+                    or not cps_decision_requires_manual_review(cps_decision)
+                    or len(cps_retry_lease_token) != 32
+                ):
+                    raise RuntimeError("CPS 受控补发租约参数无效，拒绝发送")
+                try:
+                    int(cps_retry_lease_token, 16)
+                except ValueError as exc:
+                    raise RuntimeError("CPS 受控补发租约 token 格式无效") from exc
+
+                attempt_result = await db.execute(
+                    select(CPSForwardRetryAttempt)
+                    .where(CPSForwardRetryAttempt.id == cps_retry_attempt_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                retry_attempt = attempt_result.scalar_one_or_none()
+                outbox_result = await db.execute(
+                    select(CPSForwardRetryOutbox)
+                    .where(
+                        CPSForwardRetryOutbox.attempt_id == cps_retry_attempt_id,
+                        CPSForwardRetryOutbox.status == "processing",
+                        CPSForwardRetryOutbox.lease_token == cps_retry_lease_token,
+                        CPSForwardRetryOutbox.lease_expires_at > get_app_now_sql_expression(),
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                retry_outbox = outbox_result.scalar_one_or_none()
+                review_result = await db.execute(
+                    select(CPSForwardReviewAudit)
+                    .where(CPSForwardReviewAudit.decision_id == cps_decision.id)
+                    .order_by(CPSForwardReviewAudit.created_at.desc(), CPSForwardReviewAudit.id.desc())
+                    .limit(1)
+                )
+                latest_review = review_result.scalars().first()
+                if (
+                    retry_attempt is None
+                    or retry_attempt.decision_id != cps_decision.id
+                    or retry_outbox is None
+                    or int(retry_outbox.dispatch_count or 0) != 1
+                    or not cps_retry_attempt_matches_decision(
+                        retry_attempt, cps_decision, latest_review
+                    )
+                ):
+                    raise RuntimeError("CPS 受控补发申请、最新证据或租约不匹配，拒绝发送")
+            elif not cps_decision_allows_delivery(cps_decision):
                 if cps_decision_requires_manual_review(cps_decision):
                     raise RuntimeError("CPS 下游投递结果未知，已暂停自动重发，需人工核对下游处理状态")
                 raise RuntimeError(
@@ -304,6 +379,8 @@ class PostbackForwarder:
             try:
                 decision_snapshot = json.loads(cps_decision.rule_snapshot or "{}")
             except (TypeError, ValueError):
+                decision_snapshot = {}
+            if not isinstance(decision_snapshot, dict):
                 decision_snapshot = {}
             expected_source = str(decision_snapshot.get("conversion_source_fingerprint") or "")
             actual_source = cps_conversion_source_fingerprint(conversion)
@@ -367,15 +444,11 @@ class PostbackForwarder:
                     expected_auth_fingerprint = str(target_snapshot.get("auth_credential_fingerprint") or "")
                     if bool(auth_ref) != bool(auth_version):
                         raise ValueError("CPS auth credential reference/version mismatch")
+                    cps_target_expected_origin = _cps_target_origin(
+                        str(target_snapshot.get("url") or ""),
+                        require_https=bool(auth_ref),
+                    )
                     if auth_ref:
-                        frozen_url = urlsplit(str(target_snapshot.get("url") or ""))
-                        if frozen_url.scheme.lower() != "https" or frozen_url.username or frozen_url.password:
-                            raise ValueError("CPS authenticated target must use HTTPS without URL userinfo")
-                        cps_auth_expected_origin = (
-                            frozen_url.scheme.lower(),
-                            (frozen_url.hostname or "").lower(),
-                            frozen_url.port,
-                        )
                         cps_auth_headers = resolve_cps_postback_auth_headers(auth_ref, auth_version)
                         actual_auth_fingerprint = cps_postback_credential_fingerprint(cps_auth_headers)
                         if not expected_auth_fingerprint or actual_auth_fingerprint != expected_auth_fingerprint:
@@ -410,6 +483,24 @@ class PostbackForwarder:
                     publisher_id,
                 )
                 raise RuntimeError("CPS 历史目标配置无法验证，已停车并需人工核对")
+            else:
+                # 旧快照兼容只允许无认证引用的历史目标；禁止静默跳过新配置的认证 Header。
+                legacy_auth_ref = str(getattr(publisher, "postback_auth_credential_ref", None) or "")
+                legacy_auth_version = str(getattr(publisher, "postback_auth_credential_version", None) or "")
+                if legacy_auth_ref or legacy_auth_version:
+                    cps_decision.forward_status = "unknown"
+                    cps_decision.updated_at = get_app_now_naive()
+                    await db.commit()
+                    raise RuntimeError("CPS 历史目标缺少认证密文快照，已停车")
+                try:
+                    cps_target_expected_origin = _cps_target_origin(
+                        str(getattr(publisher, "postback_url", None) or "")
+                    )
+                except ValueError as exc:
+                    cps_decision.forward_status = "unknown"
+                    cps_decision.updated_at = get_app_now_naive()
+                    await db.commit()
+                    raise RuntimeError("CPS 历史目标 origin 无法验证，已停车") from exc
 
         # 检查渠道是否存在且有 postback_url
         if not publisher or not publisher.postback_url:
@@ -448,7 +539,7 @@ class PostbackForwarder:
         # 详细日志：转化数据
         logger.info(f"=== 转化数据 ===")
         logger.info("转化数据字段数：%s", len(conversion_data))
-        logger.info(f"payout: {conversion_data.get('payout')}")
+        logger.info("转发金额已从 CPS 决策快照绑定：%s", cps_decision is not None)
         logger.info(f"event_name: {conversion_data.get('event_name')}")
         
         # ========== 第 3 步：构建 URL ==========
@@ -533,20 +624,16 @@ class PostbackForwarder:
             await db.refresh(cps_decision)
 
         # 认证 Header 仅允许发送到 HTTPS 原始目标；不跟随重定向，避免跨主机泄漏凭据。
-        if cps_auth_headers:
-            final_target = urlsplit(final_url)
-            final_origin = (
-                final_target.scheme.lower(),
-                (final_target.hostname or "").lower(),
-                final_target.port,
-            )
-            if (
-                final_origin != cps_auth_expected_origin
-                or final_target.scheme.lower() != "https"
-                or final_target.username
-                or final_target.password
-            ):
-                raise RuntimeError("CPS authenticated Postback origin changed after placeholder resolution")
+        if cps_decision is not None:
+            try:
+                final_origin = _cps_target_origin(
+                    final_url,
+                    require_https=bool(cps_auth_headers),
+                )
+            except ValueError as exc:
+                raise RuntimeError("CPS Postback final origin is not safe") from exc
+            if final_origin != cps_target_expected_origin:
+                raise RuntimeError("CPS Postback origin changed after placeholder resolution")
 
         # 发送 HTTP 请求
         success, status_code, response_content = await HttpClient.send_request(
@@ -555,7 +642,7 @@ class PostbackForwarder:
             params=request_params,
             json_data=json_data,
             headers=cps_auth_headers,
-            allow_redirects=not bool(cps_auth_headers),
+            allow_redirects=cps_decision is None,
         )
         
         # 详细日志：请求结果
@@ -641,8 +728,8 @@ class PostbackForwarder:
                 conversion=conversion,
                 publisher=publisher,
                 status_code=status_code,
-                response_content=response_content,
-                check_message=check_message,
+                response_content=None if cps_decision is not None else response_content,
+                check_message="CPS 下游响应检查未通过" if cps_decision is not None else check_message,
                 db=db
             )
         else:
@@ -651,7 +738,7 @@ class PostbackForwarder:
                 conversion=conversion,
                 publisher=publisher,
                 status_code=status_code,
-                response_content=response_content,
+                response_content=None if cps_decision is not None else response_content,
                 db=db
             )
 

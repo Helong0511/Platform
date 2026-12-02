@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import require_admin
 from app.core.utils import get_app_now_naive, parse_date_to_app_timezone
+from app.services.cps_retry_approval import cps_retry_review_resolution
 from app.models.models import (
     CPSForwardDecision, CPSForwardReviewAudit, CPSForwardRetryAttempt,
     CPSForwardRetryOutbox, CPSForwardRetryAudit, User,
@@ -113,10 +114,55 @@ async def review_unknown_decision(
         raise HTTPException(status_code=404, detail="CPS 决策不存在")
     if not payload.reason.strip() or not payload.evidence_reference.strip():
         raise HTTPException(status_code=422, detail="处理理由和证据引用不能为空")
+    processing_outbox_id = await db.scalar(
+        select(CPSForwardRetryOutbox.id)
+        .join(
+            CPSForwardRetryAttempt,
+            CPSForwardRetryAttempt.id == CPSForwardRetryOutbox.attempt_id,
+        )
+        .where(
+            CPSForwardRetryAttempt.decision_id == decision_id,
+            CPSForwardRetryOutbox.status == "processing",
+        )
+        .limit(1)
+    )
+    if processing_outbox_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="该决策的受控补发正在发送中，需等待 Worker 结果或租约到期停车后再核对",
+        )
+
     try:
         next_status = cps_manual_review_next_status(decision.forward_status, payload.outcome)
     except ValueError:
         raise HTTPException(status_code=409, detail="该决策已不处于待核对状态或核对结论无效")
+
+    # 人工核对与待发送 Outbox 串行化：新核对结论会取消尚未发送的旧申请。
+    retry_attempts = (await db.execute(
+        select(CPSForwardRetryAttempt)
+        .where(
+            CPSForwardRetryAttempt.decision_id == decision_id,
+            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved", "unknown")),
+        )
+        .order_by(CPSForwardRetryAttempt.id.asc())
+        .with_for_update()
+    )).scalars().all()
+    for retry_attempt in retry_attempts:
+        retry_outbox = await db.scalar(
+            select(CPSForwardRetryOutbox)
+            .where(CPSForwardRetryOutbox.attempt_id == retry_attempt.id)
+            .with_for_update()
+        )
+        retry_attempt.status, next_outbox_status = cps_retry_review_resolution(
+            retry_attempt.status,
+            payload.outcome,
+            dispatch_count=int(retry_outbox.dispatch_count or 0) if retry_outbox is not None else 0,
+        )
+        if retry_outbox is not None:
+            retry_outbox.status = next_outbox_status
+        if retry_outbox is not None:
+            retry_outbox.lease_token = None
+            retry_outbox.lease_expires_at = None
 
     audit = CPSForwardReviewAudit(
         decision_id=decision.id,
@@ -297,6 +343,8 @@ async def request_cps_retry_attempt(
         rule_snapshot = json.loads(decision.rule_snapshot or "{}")
     except (TypeError, ValueError):
         rule_snapshot = {}
+    if not isinstance(rule_snapshot, dict):
+        rule_snapshot = {}
     target_fingerprint = str(rule_snapshot.get("publisher_target_fingerprint") or "")
     publisher_config_version = _positive_publisher_config_version(rule_snapshot)
     if len(target_fingerprint) != 64 or publisher_config_version is None:
@@ -305,7 +353,7 @@ async def request_cps_retry_attempt(
     active_result = await db.execute(
         select(CPSForwardRetryAttempt.id).where(
             CPSForwardRetryAttempt.decision_id == decision_id,
-            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved", "failed", "unknown")),
+            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved", "unknown")),
         ).limit(1)
     )
     if active_result.scalar_one_or_none() is not None:
@@ -362,28 +410,37 @@ async def approve_cps_retry_attempt(
     db: AsyncSession = Depends(get_db),
 ):
     """由不同管理员审批；事务内锁定 attempt/decision 并原子写入唯一 Outbox。"""
+    attempt_preview = await db.get(CPSForwardRetryAttempt, attempt_id)
+    if attempt_preview is None:
+        raise HTTPException(status_code=404, detail="CPS 补发申请不存在")
+
+    # 所有 CPS 状态变更统一按 decision -> attempt -> outbox 顺序加锁，避免审批/核对死锁。
+    decision_result = await db.execute(
+        select(CPSForwardDecision)
+        .where(CPSForwardDecision.id == attempt_preview.decision_id)
+        .with_for_update()
+    )
+    decision = decision_result.scalar_one_or_none()
     attempt_result = await db.execute(
         select(CPSForwardRetryAttempt)
         .where(CPSForwardRetryAttempt.id == attempt_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     attempt = attempt_result.scalar_one_or_none()
-    if attempt is None:
-        raise HTTPException(status_code=404, detail="CPS 补发申请不存在")
-
-    decision_result = await db.execute(
-        select(CPSForwardDecision)
-        .where(CPSForwardDecision.id == attempt.decision_id)
-        .with_for_update()
-    )
-    decision = decision_result.scalar_one_or_none()
     if decision is None:
         raise HTTPException(status_code=404, detail="原 CPS 决策不存在")
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="CPS 补发申请不存在")
+    if attempt.decision_id != decision.id:
+        raise HTTPException(status_code=409, detail="补发申请与原始决策关联不一致")
 
     latest_review = await _latest_cps_review(db, decision.id)
     try:
         snapshot = json.loads(decision.rule_snapshot or "{}")
     except (TypeError, ValueError):
+        snapshot = {}
+    if not isinstance(snapshot, dict):
         snapshot = {}
     snapshot_matches = (
         decision.decision == "forward"
@@ -516,4 +573,32 @@ async def reject_cps_retry_attempt(
             "status": attempt.status,
             "outbox_created": False,
         },
+    }
+
+
+
+@router.get("/retry-attempts/{attempt_id}/audits")
+async def list_cps_retry_attempt_audits(
+    attempt_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    """读取用户/系统追加式补发审计，不返回目标密文或认证凭据。"""
+    if await db.get(CPSForwardRetryAttempt, attempt_id) is None:
+        raise HTTPException(status_code=404, detail="CPS 补发申请不存在")
+    rows = (await db.execute(
+        select(CPSForwardRetryAudit)
+        .where(CPSForwardRetryAudit.attempt_id == attempt_id)
+        .order_by(CPSForwardRetryAudit.created_at.desc(), CPSForwardRetryAudit.id.desc())
+        .limit(100)
+    )).scalars().all()
+    return {
+        "success": True,
+        "data": [{
+            "id": row.id,
+            "actor_type": row.actor_type,
+            "actor_user_id": row.actor_user_id,
+            "action": row.action,
+            "reason": row.reason,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        } for row in rows],
     }
