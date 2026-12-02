@@ -22,7 +22,7 @@
             >
               列设置
             </el-button>
-            <el-button type="primary" :icon="Download" @click="handleExport" :disabled="loading">导出日志</el-button>
+            <el-button type="primary" :icon="Download" @click="handleExport" :loading="exporting" :disabled="loading || exporting">导出日志</el-button>
           </div>
         </div>
       </template>
@@ -68,12 +68,12 @@
       <div class="search-bar">
         <el-date-picker
           v-model="dateRange"
-          type="datetimerange"
+          type="daterange"
           range-separator="至"
-          start-placeholder="开始时间"
-          end-placeholder="结束时间"
-          format="YYYY-MM-DD HH:mm:ss"
-          value-format="YYYY-MM-DD HH:mm:ss"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          format="YYYY-MM-DD"
+          value-format="YYYY-MM-DD"
           style="width: 400px;"
           @change="handleDateChange"
         />
@@ -343,11 +343,11 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useDeductionLogsColumnVisibility } from '../../composables/useDeductionLogsColumnVisibility'
 import { ElMessage, ElTooltip, ElDescriptions, ElDescriptionsItem, ElDialog, ElCheckboxGroup, ElCheckbox } from 'element-plus'
 import { Search, Refresh, Document, Download, Setting } from '@element-plus/icons-vue'
-import { getDeductionLogs } from '@/api/deduction'
+import { getDeductionLogs, exportDeductionLogs } from '@/api/deduction'
 import { getAdvertisers } from '@/api/advertiser'
 import { getOffers } from '@/api/offer'
 import { getPublishers } from '@/api/publisher'
@@ -355,6 +355,8 @@ import { logger } from '@/utils/logger'
 import { formatCurrency } from '@/utils/currencyFormat'
 
 const loading = ref(false)
+const exporting = ref(false)
+let fetchRequestSequence = 0
 const tableData = ref([])
 const dateRange = ref([])
 const detailDialogVisible = ref(false)
@@ -406,6 +408,7 @@ const handleViewDetail = (row) => {
 
 // 获取日志列表
 const fetchData = async () => {
+  const requestSequence = ++fetchRequestSequence
   loading.value = true
   try {
     const params = {
@@ -418,33 +421,28 @@ const fetchData = async () => {
       click_id: searchForm.click_id || null
     }
     
-    // 转换日期格式：从 YYYY-MM-DD HH:mm:ss 转换为 YYYY-MM-DD
-    if (searchForm.start_time) {
-      params.start_date = searchForm.start_time.split(' ')[0] // 只取日期部分
-    }
-    if (searchForm.end_time) {
-      params.end_date = searchForm.end_time.split(' ')[0] // 只取日期部分
-    }
+    if (searchForm.start_time) params.start_date = searchForm.start_time.split(' ')[0]
+    if (searchForm.end_time) params.end_date = searchForm.end_time.split(' ')[0]
     
-    // 移除空值
     Object.keys(params).forEach(key => {
-      if (params[key] === null || params[key] === undefined || params[key] === '') {
-        delete params[key]
-      }
+      if (params[key] === null || params[key] === undefined || params[key] === '') delete params[key]
     })
     
     const response = await getDeductionLogs(params)
-    // response已经是标准分页格式，直接使用data和total字段
+    if (requestSequence !== fetchRequestSequence) return
     tableData.value = response.data || []
     pagination.total = response.total || 0
   } catch (error) {
-    ElMessage.error('获取日志列表失败：' + (error.message || '未知错误'))
+    if (requestSequence === fetchRequestSequence) {
+      ElMessage.error('获取日志列表失败：' + (error.message || '未知错误'))
+    }
   } finally {
-    loading.value = false
+    if (requestSequence === fetchRequestSequence) loading.value = false
   }
 }
 
 // 日期范围变化
+
 const handleDateChange = (dates) => {
   if (dates && dates.length === 2) {
     searchForm.start_time = dates[0]
@@ -489,39 +487,23 @@ const handleSizeChange = (size) => {
 }
 
 // 导出日志
-const handleExport = () => {
+const handleExport = async () => {
+  if (exporting.value || loading.value) return
+  exporting.value = true
   try {
-    // 构建导出参数（使用当前筛选条件）
-    const params = new URLSearchParams()
-    if (searchForm.start_time) {
-      params.append('start_date', searchForm.start_time.split(' ')[0])
-    }
-    if (searchForm.end_time) {
-      params.append('end_date', searchForm.end_time.split(' ')[0])
-    }
-    if (searchForm.conversion_id) {
-      params.append('conversion_id', searchForm.conversion_id.toString())
-    }
-    if (searchForm.click_id) {
-      params.append('click_id', searchForm.click_id)
-    }
-    if (searchForm.advertiser_id) {
-      params.append('advertiser_id', searchForm.advertiser_id.toString())
-    }
-    if (searchForm.offer_id) {
-      params.append('offer_id', searchForm.offer_id.toString())
-    }
-    if (searchForm.publisher_id) {
-      params.append('publisher_id', searchForm.publisher_id.toString())
-    }
-    
-    // 使用window.open下载文件
-    const url = `/api/v1/conversion-deductions/logs/export?${params.toString()}`
-    window.open(url, '_blank')
-    
-    ElMessage.success('导出请求已发送，请稍候...')
-  } catch (error) {
-    ElMessage.error('导出失败：' + (error.message || '未知错误'))
+    const params = {}
+    if (searchForm.start_time) params.start_date = searchForm.start_time.split(' ')[0]
+    if (searchForm.end_time) params.end_date = searchForm.end_time.split(' ')[0]
+    if (searchForm.conversion_id) params.conversion_id = searchForm.conversion_id
+    if (searchForm.click_id) params.click_id = searchForm.click_id
+    if (searchForm.advertiser_id != null) params.advertiser_id = searchForm.advertiser_id
+    if (searchForm.offer_id != null) params.offer_id = searchForm.offer_id
+    if (searchForm.publisher_id != null) params.publisher_id = searchForm.publisher_id
+
+    const downloaded = await exportDeductionLogs(params)
+    if (downloaded) ElMessage.success('扣量日志文件下载成功')
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -625,25 +607,26 @@ onMounted(() => {
   start.setDate(start.getDate() - 7)
   
   // 格式化为 YYYY-MM-DD HH:mm:ss
-  const formatDateTime = (date) => {
+  const formatDate = (date) => {
     const year = date.getFullYear()
     const month = String(date.getMonth() + 1).padStart(2, '0')
     const day = String(date.getDate()).padStart(2, '0')
-    const hours = String(date.getHours()).padStart(2, '0')
-    const minutes = String(date.getMinutes()).padStart(2, '0')
-    const seconds = String(date.getSeconds()).padStart(2, '0')
-    return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`
+    return `${year}-${month}-${day}`
   }
   
   dateRange.value = [
-    formatDateTime(start),
-    formatDateTime(end)
+    formatDate(start),
+    formatDate(end)
   ]
   searchForm.start_time = dateRange.value[0]
   searchForm.end_time = dateRange.value[1]
   
   loadOptions()
   fetchData()
+})
+
+onBeforeUnmount(() => {
+  fetchRequestSequence += 1
 })
 </script>
 
