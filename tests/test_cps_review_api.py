@@ -4,6 +4,7 @@ from pydantic import ValidationError
 from app.api_v1.cps_review import (
     CPSReviewRequest,
     _positive_publisher_config_version,
+    cps_retry_snapshot_ready,
     cps_manual_review_next_status,
 )
 
@@ -80,3 +81,21 @@ def test_publisher_config_version_parser_fails_closed(value, expected):
 
 def test_publisher_config_version_parser_rejects_missing_value():
     assert _positive_publisher_config_version({}) is None
+
+
+@pytest.mark.parametrize(
+    "encrypted,key_version,rule_snapshot,expected",
+    [
+        ("ciphertext", "v1", '{"publisher_target_fingerprint":"' + ("a" * 64) + '","publisher_target_config_version":1}', True),
+        (None, "v1", '{"publisher_target_fingerprint":"' + ("a" * 64) + '","publisher_target_config_version":1}', False),
+        ("ciphertext", None, '{"publisher_target_fingerprint":"' + ("a" * 64) + '","publisher_target_config_version":1}', False),
+        ("ciphertext", "v1", "not-json", False),
+        ("ciphertext", "v1", "[]", False),
+        ("ciphertext", "v1", '{"publisher_target_fingerprint":"' + ("z" * 64) + '","publisher_target_config_version":1}', False),
+        ("ciphertext", "v1", '{"publisher_target_fingerprint":"' + ("a" * 63) + '","publisher_target_config_version":1}', False),
+        ("ciphertext", "v1", '{"publisher_target_fingerprint":"' + ("a" * 64) + '","publisher_target_config_version":0}', False),
+        ("ciphertext", "v1", '{"publisher_target_fingerprint":"' + ("a" * 64) + '","publisher_target_config_version":true}', False),
+    ],
+)
+def test_cps_retry_snapshot_readiness_fails_closed(encrypted, key_version, rule_snapshot, expected):
+    assert cps_retry_snapshot_ready(encrypted, key_version, rule_snapshot) is expected
