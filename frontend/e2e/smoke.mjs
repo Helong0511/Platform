@@ -493,6 +493,7 @@ try {
   {
     const { context, page } = await newPage({ width: 1365, height: 900 });
     await loginAs(page, 'e2e_admin');
+    await page.waitForURL('**/app/dashboard', { timeout: 15000 });
     await page.goto(baseURL + '/app/admin/deduction-stats');
     await page.getByText('扣减统计', { exact: true }).waitFor({ timeout: 15000 });
     await page.waitForFunction(() => {
