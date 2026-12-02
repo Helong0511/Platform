@@ -12,7 +12,7 @@ import logging
 import os
 import secrets
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.core.database import AsyncSessionLocal
 from app.core.utils import get_app_now_sql_expression
@@ -40,6 +40,13 @@ def cps_retry_outbox_worker_enabled() -> bool:
     }
 
 
+def cps_retry_outbox_recovery_only_enabled() -> bool:
+    """允许运维只恢复过期租约，不认领/发送新的 pending Outbox。"""
+    return os.getenv("CPS_CONTROLLED_RETRY_OUTBOX_RECOVERY_ONLY", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
 async def _latest_review(db, decision_id: int):
     result = await db.execute(
         select(CPSForwardReviewAudit)
@@ -58,6 +65,7 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
             CPSForwardRetryOutbox.status == "processing",
             or_(
                 CPSForwardRetryOutbox.lease_token.is_(None),
+                func.length(CPSForwardRetryOutbox.lease_token) != 32,
                 CPSForwardRetryOutbox.lease_expires_at.is_(None),
                 CPSForwardRetryOutbox.lease_expires_at <= get_app_now_sql_expression(),
             ),
@@ -109,8 +117,7 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
             sent_count += 1
         else:
             outbox.status = "unknown"
-            if attempt.status == "approved":
-                attempt.status = "unknown"
+            attempt.status = "unknown"
             unknown_count += 1
         outbox.lease_token = None
         outbox.lease_expires_at = None
@@ -339,6 +346,7 @@ async def process_cps_retry_outbox_batch(
         raise ValueError(f"batch_size must be between 1 and {CPS_RETRY_OUTBOX_MAX_BATCH_SIZE}")
     stats = {
         "enabled": 1 if cps_retry_outbox_worker_enabled() else 0,
+        "recovery_only": 1 if cps_retry_outbox_recovery_only_enabled() else 0,
         "claimed": 0,
         "sent": 0,
         "failed": 0,
@@ -346,7 +354,7 @@ async def process_cps_retry_outbox_batch(
         "expired_parked": 0,
         "lease_lost": 0,
     }
-    if not stats["enabled"]:
+    if not stats["enabled"] and not stats["recovery_only"]:
         return stats
 
     async with AsyncSessionLocal() as db:
@@ -355,6 +363,8 @@ async def process_cps_retry_outbox_batch(
     stats["sent"] += recovered_sent
     stats["unknown"] += recovered_unknown
     stats["expired_parked"] += recovered_unknown
+    if not stats["enabled"]:
+        return stats
 
     for _ in range(batch_size):
         claim = await _claim_next_outbox()
