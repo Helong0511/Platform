@@ -13,6 +13,17 @@ from app.models.models import CPSForwardDecision, CPSForwardReviewAudit, User
 router = APIRouter(dependencies=[Depends(require_admin)])
 
 
+def cps_manual_review_next_status(current_status: str, outcome: str) -> str:
+    """人工核对状态机：非 unknown 不可核对；未证实送达绝不放行。"""
+    if current_status != "unknown":
+        raise ValueError("only unknown CPS decisions can be reviewed")
+    if outcome == "confirmed_delivered":
+        return "sent"
+    if outcome in {"confirmed_not_delivered", "inconclusive"}:
+        return "unknown"
+    raise ValueError("unsupported CPS review outcome")
+
+
 class CPSReviewRequest(BaseModel):
     outcome: Literal["confirmed_delivered", "confirmed_not_delivered", "inconclusive"]
     reason: str = Field(min_length=5, max_length=1000)
@@ -73,8 +84,10 @@ async def review_unknown_decision(
     decision = result.scalar_one_or_none()
     if decision is None:
         raise HTTPException(status_code=404, detail="CPS 决策不存在")
-    if decision.forward_status != "unknown":
-        raise HTTPException(status_code=409, detail="该决策已不处于待核对状态")
+    try:
+        next_status = cps_manual_review_next_status(decision.forward_status, payload.outcome)
+    except ValueError:
+        raise HTTPException(status_code=409, detail="该决策已不处于待核对状态或核对结论无效")
 
     audit = CPSForwardReviewAudit(
         decision_id=decision.id,
@@ -83,8 +96,7 @@ async def review_unknown_decision(
         reason=payload.reason.strip(),
         evidence_reference=payload.evidence_reference.strip(),
     )
-    if payload.outcome == "confirmed_delivered":
-        decision.forward_status = "sent"
+    decision.forward_status = next_status
     # confirmed_not_delivered 与 inconclusive 均保持 unknown。
     # 自动重试队列已被停车；确认未送达后的受控重发需独立审核流程。
     db.add(audit)

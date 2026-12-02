@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.api_v1.cps_review import CPSReviewRequest
+from app.api_v1.cps_review import CPSReviewRequest, cps_manual_review_next_status
 
 
 @pytest.mark.parametrize(
@@ -38,3 +38,16 @@ def test_cps_review_request_requires_a_reason_and_evidence():
             outcome="confirmed_delivered",
             reason="确认下游已接收",
         )
+
+
+def test_cps_manual_review_only_marks_explicitly_delivered_as_sent():
+    assert cps_manual_review_next_status("unknown", "confirmed_delivered") == "sent"
+    assert cps_manual_review_next_status("unknown", "confirmed_not_delivered") == "unknown"
+    assert cps_manual_review_next_status("unknown", "inconclusive") == "unknown"
+
+
+def test_cps_manual_review_rejects_already_resolved_decisions():
+    with pytest.raises(ValueError):
+        cps_manual_review_next_status("sent", "confirmed_delivered")
+    with pytest.raises(ValueError):
+        cps_manual_review_next_status("failed", "confirmed_not_delivered")
