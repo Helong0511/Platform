@@ -215,9 +215,14 @@ def _positive_publisher_config_version(snapshot: dict) -> Optional[int]:
     value = snapshot.get("publisher_target_config_version")
     if isinstance(value, bool):
         return None
-    try:
-        version = int(value)
-    except (TypeError, ValueError, OverflowError):
+    if isinstance(value, int):
+        version = value
+    elif isinstance(value, str) and value.isascii() and value.isdecimal():
+        try:
+            version = int(value)
+        except (ValueError, OverflowError):
+            return None
+    else:
         return None
     return version if version > 0 else None
 
