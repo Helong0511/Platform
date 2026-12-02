@@ -2,6 +2,7 @@
 from decimal import Decimal
 from types import SimpleNamespace
 
+from app.models.models import CPSForwardRetryAudit
 from app.services.cps_retry_approval import (
     cps_retry_attempt_matches_decision,
     cps_retry_review_resolution,
@@ -73,3 +74,10 @@ def test_manual_review_resolves_retry_attempt_and_outbox_without_requeue():
     assert cps_retry_review_resolution("awaiting_approval", "confirmed_not_delivered") == ("failed", "failed")
     assert cps_retry_review_resolution("unknown", "confirmed_not_delivered") == ("failed", "failed")
     assert cps_retry_review_resolution("approved", "inconclusive") == ("unknown", "unknown")
+
+
+
+def test_retry_audit_supports_user_and_system_actors():
+    assert CPSForwardRetryAudit.__table__.c.actor_user_id.nullable is True
+    assert CPSForwardRetryAudit.__table__.c.actor_type.nullable is False
+    assert CPSForwardRetryAudit.__table__.c.actor_type.default.arg == "user"
