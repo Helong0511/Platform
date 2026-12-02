@@ -186,7 +186,7 @@ async def _claim_next_outbox() -> tuple[int, int, int, str] | None:
                 outbox.status = "failed"
                 outbox.lease_token = None
                 outbox.lease_expires_at = None
-                if attempt.status == "approved":
+                if attempt.status in {"approved", "awaiting_approval"}:
                     attempt.status = "failed"
                 db.add(CPSForwardRetryAudit(
                     attempt_id=attempt.id,
