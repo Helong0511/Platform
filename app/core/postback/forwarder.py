@@ -14,9 +14,9 @@ Postback 转发器（重构版）
 import asyncio
 import logging
 import json
-import copy
 from typing import Dict, Any, Optional
 from datetime import datetime
+from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -338,10 +338,14 @@ class PostbackForwarder:
                     # 当前模型尚无认证凭据注入器；遇到引用必须停车，禁止静默忽略认证配置。
                     if target_snapshot.get("auth_credential_ref") or target_snapshot.get("auth_credential_version"):
                         raise ValueError("CPS auth credential reference is not supported by this worker")
-                    publisher = copy.copy(publisher)
-                    publisher.postback_url = target_snapshot["url"]
-                    publisher.postback_method = target_snapshot["method"]
-                    publisher.postback_success_check = target_snapshot.get("success_check") or None
+                    # 不复制/修改 SQLAlchemy ORM 实体，避免浅拷贝共享 ORM state 导致快照值污染持久化配置。
+                    publisher = SimpleNamespace(
+                        publisher_name=publisher.publisher_name,
+                        is_active=publisher.is_active,
+                        postback_url=target_snapshot["url"],
+                        postback_method=target_snapshot["method"],
+                        postback_success_check=target_snapshot.get("success_check") or None,
+                    )
                 except Exception as exc:
                     cps_decision.forward_status = "unknown"
                     cps_decision.updated_at = get_app_now_naive()
