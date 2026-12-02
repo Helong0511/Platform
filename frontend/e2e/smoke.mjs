@@ -498,7 +498,7 @@ try {
     await page.waitForFunction(() => {
       const button = [...document.querySelectorAll('button')].find((item) => item.innerText.includes('导出统计'));
       return button && !button.disabled;
-    }, { timeout: 10000 });
+    }, undefined, { timeout: 10000 });
     const downloadPromise = page.waitForEvent('download', { timeout: 10000 });
     await page.getByRole('button', { name: '导出统计' }).click();
     const download = await downloadPromise;
