@@ -2,7 +2,10 @@
 from decimal import Decimal
 from types import SimpleNamespace
 
-from app.services.cps_retry_approval import cps_retry_attempt_matches_decision
+from app.services.cps_retry_approval import (
+    cps_retry_attempt_matches_decision,
+    cps_retry_review_resolution,
+)
 
 
 def _fixtures():
@@ -61,3 +64,12 @@ def test_dispatchable_attempt_requires_latest_confirmed_not_delivered_evidence()
     attempt, decision, review = _fixtures()
     review.evidence_reference = "evidence://ticket/other"
     assert not cps_retry_attempt_matches_decision(attempt, decision, review)
+
+
+
+def test_manual_review_resolves_retry_attempt_and_outbox_without_requeue():
+    assert cps_retry_review_resolution("unknown", "confirmed_delivered") == ("sent", "sent")
+    assert cps_retry_review_resolution("approved", "confirmed_delivered") == ("rejected", "failed")
+    assert cps_retry_review_resolution("awaiting_approval", "confirmed_not_delivered") == ("failed", "failed")
+    assert cps_retry_review_resolution("unknown", "confirmed_not_delivered") == ("failed", "failed")
+    assert cps_retry_review_resolution("approved", "inconclusive") == ("unknown", "unknown")
