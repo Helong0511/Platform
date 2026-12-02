@@ -42,6 +42,19 @@ def cps_decision_matches_conversion(
         return False
 
 
+def cps_publisher_target_fingerprint(publisher) -> str:
+    """对下游投递关键配置生成不可逆指纹；不把含凭据的 URL 写入决策快照。"""
+    if publisher is None:
+        return ""
+    payload = {
+        "postback_url": str(getattr(publisher, "postback_url", None) or ""),
+        "postback_method": str(getattr(publisher, "postback_method", None) or "GET").upper(),
+        "postback_success_check": str(getattr(publisher, "postback_success_check", None) or ""),
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def cps_decision_requires_manual_review(decision) -> bool:
     """未知投递结果不能自动重发，必须先人工核对下游是否已处理。"""
     return decision is not None and getattr(decision, "forward_status", None) == "unknown"
@@ -165,6 +178,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 "amount_basis": "post_cpl_conversion_payout",
                 "currency": currency,
                 "currency_source": currency_source,
+                "publisher_target_fingerprint": cps_publisher_target_fingerprint(publisher),
             }
             existing = CPSForwardDecision(
                 platform=identity[0],
