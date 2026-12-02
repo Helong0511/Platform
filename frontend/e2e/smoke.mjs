@@ -269,6 +269,31 @@ const mockApi = async (page) => {
     }
 
     if (normalizedPath === '/api/v1/third-party-reports' && request.method() === 'GET') {
+      const reportUrl = new URL(request.url());
+      const adsidFilter = reportUrl.searchParams.get('adsid');
+      if (adsidFilter === 'slow-e2e' || adsidFilter === 'fast-e2e') {
+        if (adsidFilter === 'slow-e2e') {
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        await route.fulfill({
+          status: 200, headers,
+          body: JSON.stringify({
+            code: 200, message: 'success',
+            data: [{
+              id: adsidFilter === 'slow-e2e' ? 91 : 92,
+              source: 'postback', adsid: adsidFilter,
+              event: 'Purchase',
+              conversion_id: adsidFilter === 'slow-e2e' ? 'slow-result' : 'fast-result',
+              currency: 'USD', amount: '1.00', status: 'failed',
+              attempt_count: 1, max_attempts: 12,
+              outbox_enqueued: true, outbox_processing: false,
+              can_requeue: false, use_hash: true
+            }],
+            total: 1, page: 1, page_size: 10, total_pages: 1
+          })
+        });
+        return;
+      }
       await route.fulfill({
         status: 200,
         headers,
@@ -453,6 +478,16 @@ try {
     await page.locator('.el-message-box').getByRole('button', { name: '确定' }).click();
     await page.getByText('已重新排队，后台 worker 将处理', { exact: false }).waitFor({ timeout: 5000 });
 
+    // 快速连续筛选：慢响应先发、快响应后发，最终只能保留最新筛选结果。
+    const adsidSearch = page.locator('input[name="adsid"]');
+    await adsidSearch.fill('slow-e2e');
+    await page.getByRole('button', { name: '查询' }).click();
+    await adsidSearch.fill('fast-e2e');
+    await page.getByRole('button', { name: '查询' }).click();
+    await page.getByText('fast-result', { exact: true }).waitFor({ timeout: 5000 });
+    await page.waitForTimeout(650);
+    assert.equal(await page.getByText('fast-result', { exact: true }).count(), 1);
+    assert.equal(await page.getByText('slow-result', { exact: true }).count(), 0);
 
     // CPS 上下游 M:N 配置与统计页面：覆盖 API 响应包装、表格加载和 Tab 切换。
     await page.locator('.desktop-sidebar .el-sub-menu').filter({ hasText: 'CPS中转管理' }).click();
