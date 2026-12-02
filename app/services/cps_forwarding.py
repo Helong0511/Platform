@@ -242,6 +242,9 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
             )
             publisher = await db.get(Publisher, publisher_id)
             can_forward = bool(publisher and publisher.is_active and publisher.postback_url)
+            target_fingerprint = cps_publisher_target_fingerprint(publisher)
+            # 缺少可验证的目标指纹时，首次决策即停车；不创建一个必然无法安全投递的 pending 队列。
+            target_fingerprint_available = bool(target_fingerprint)
             snapshot = {
                 "binding_config_id": config.id,
                 "advertiser_id": int(advertiser_id),
@@ -258,7 +261,8 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 "currency": currency,
                 "currency_source": currency_source,
                 "publisher_target_fingerprint_version": 2,
-                "publisher_target_fingerprint": cps_publisher_target_fingerprint(publisher),
+                "publisher_target_fingerprint": target_fingerprint,
+                "publisher_target_fingerprint_state": "available" if target_fingerprint_available else "unavailable_parked",
                 "conversion_source_fingerprint": cps_conversion_source_fingerprint(conversion),
                 "click_association_fingerprint": cps_click_association_fingerprint(click_association, publisher_id),
             }
@@ -271,7 +275,11 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 binding_config_id=config.id,
                 idempotency_key=key,
                 decision="volume_deducted" if is_volume_deducted else "forward",
-                forward_status="skipped" if is_volume_deducted or not can_forward else "pending",
+                forward_status=(
+                    "skipped" if is_volume_deducted or not can_forward
+                    else "pending" if target_fingerprint_available
+                    else "unknown"
+                ),
                 original_amount=original_amount.quantize(_AMOUNT_QUANTUM, rounding=ROUND_HALF_UP),
                 deducted_amount=deducted_amount,
                 final_amount=final_amount,
