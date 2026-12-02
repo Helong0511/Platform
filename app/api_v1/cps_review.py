@@ -31,6 +31,31 @@ def cps_manual_review_next_status(current_status: str, outcome: str) -> str:
     raise ValueError("unsupported CPS review outcome")
 
 
+def cps_retry_snapshot_ready(
+    encrypted_snapshot: Optional[str],
+    key_version: Optional[str],
+    rule_snapshot: Optional[str],
+) -> bool:
+    """仅在加密目标快照、密钥版本、配置版本和 SHA-256 指纹完整时开放补发申请。"""
+    if not encrypted_snapshot or not key_version or not rule_snapshot:
+        return False
+    try:
+        snapshot = json.loads(rule_snapshot)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(snapshot, dict):
+        return False
+    fingerprint = snapshot.get("publisher_target_fingerprint")
+    if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+        return False
+    try:
+        if len(bytes.fromhex(fingerprint)) != 32:
+            return False
+    except ValueError:
+        return False
+    return _positive_publisher_config_version(snapshot) is not None
+
+
 class CPSReviewRequest(BaseModel):
     outcome: Literal["confirmed_delivered", "confirmed_not_delivered", "inconclusive"]
     reason: str = Field(min_length=5, max_length=1000)
@@ -96,17 +121,10 @@ async def list_unknown_decisions(
     )).all()
     data = []
     for row, latest_outcome, active_attempt in rows:
-        try:
-            rule_snapshot = json.loads(row.rule_snapshot or "{}")
-        except (TypeError, ValueError):
-            rule_snapshot = {}
-        if not isinstance(rule_snapshot, dict):
-            rule_snapshot = {}
-        target_fingerprint = str(rule_snapshot.get("publisher_target_fingerprint") or "")
-        snapshot_ready = (
-            bool(row.target_snapshot_ciphertext and row.target_snapshot_key_version)
-            and len(target_fingerprint) == 64
-            and _positive_publisher_config_version(rule_snapshot) is not None
+        snapshot_ready = cps_retry_snapshot_ready(
+            row.target_snapshot_ciphertext,
+            row.target_snapshot_key_version,
+            row.rule_snapshot,
         )
         can_request_retry = cps_retry_request_allowed(
             row.forward_status,
