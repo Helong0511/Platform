@@ -225,7 +225,7 @@ async function loadActiveTab() {
     if (requestSequence === activeLoadSequence) loading.value = false;
   }
 }
-async function handleTabChange() {
+function handleTabChange() {
   // 不同 Tab 的数据量不同，切换时回到第一页，避免沿用其他 Tab 的页码。
   page.value = 1;
   unknownPage.value = 1;
@@ -236,7 +236,7 @@ function handlePageSizeChange() {
   else page.value = 1;
   loadActiveTab();
 }
-function refresh() {
+async function refresh() {
   page.value = 1;
   unknownPage.value = 1;
   await loadActiveTab();
