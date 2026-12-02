@@ -56,6 +56,15 @@ def cps_publisher_target_fingerprint(publisher) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def cps_decision_allows_delivery(decision) -> bool:
+    """只有 forward + pending 决策允许进入首次投递；其余状态一律 fail-closed。"""
+    return (
+        decision is not None
+        and getattr(decision, "decision", None) == "forward"
+        and getattr(decision, "forward_status", None) == "pending"
+    )
+
+
 def cps_decision_requires_manual_review(decision) -> bool:
     """未知投递结果不能自动重发，必须先人工核对下游是否已处理。"""
     return decision is not None and getattr(decision, "forward_status", None) == "unknown"
