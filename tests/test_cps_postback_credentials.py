@@ -63,3 +63,22 @@ def test_rejects_header_injection_control_characters(tmp_path, monkeypatch):
     monkeypatch.setenv("CPS_POSTBACK_CREDENTIALS_FILE", str(path))
     with pytest.raises(ValueError):
         resolve_cps_postback_auth_headers("ref", "v1")
+
+
+
+def test_same_reference_version_content_change_changes_fingerprint(tmp_path, monkeypatch):
+    path = _write_store(tmp_path, {
+        "ref": {"v1": {"headers": {"Authorization": "Bearer original"}}}
+    })
+    monkeypatch.setenv("CPS_POSTBACK_CREDENTIALS_FILE", str(path))
+    original = cps_postback_credential_fingerprint(
+        resolve_cps_postback_auth_headers("ref", "v1")
+    )
+    path.write_text(json.dumps({
+        "ref": {"v1": {"headers": {"Authorization": "Bearer replaced"}}}
+    }), encoding="utf-8")
+    path.chmod(0o600)
+    replaced = cps_postback_credential_fingerprint(
+        resolve_cps_postback_auth_headers("ref", "v1")
+    )
+    assert original != replaced
