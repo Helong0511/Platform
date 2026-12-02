@@ -47,6 +47,11 @@
             <el-table-column prop="final_amount" label="最终金额" width="120" />
             <el-table-column prop="currency" label="币种" width="80" />
             <el-table-column prop="currency_source" label="币种来源" min-width="160" />
+            <el-table-column label="操作" width="120" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" @click="openRetryAttempts(row)">补发记录</el-button>
+              </template>
+            </el-table-column>
           </el-table>
           <div class="pagination">
             <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="decisionTotal"
