@@ -1,6 +1,8 @@
 """CPS 受控补发 Outbox Worker 开关与参数测试。"""
 import pytest
 
+from app.scheduler_module.task_config import TASK_CONFIGS
+from app.scheduler_module.task_names import ALL_TASK_NAMES, CPS_CONTROLLED_RETRY_OUTBOX_TASK_NAME
 from app.services.cps_retry_outbox_worker import (
     cps_retry_outbox_recovery_only_enabled,
     cps_retry_outbox_worker_enabled,
@@ -51,3 +53,12 @@ def test_recovery_only_mode_is_separately_opt_in(monkeypatch):
     assert cps_retry_outbox_recovery_only_enabled() is False
     monkeypatch.setenv("CPS_CONTROLLED_RETRY_OUTBOX_RECOVERY_ONLY", "true")
     assert cps_retry_outbox_recovery_only_enabled() is True
+
+
+
+def test_cps_retry_outbox_task_is_registered_once_and_runs_every_minute():
+    assert ALL_TASK_NAMES.count(CPS_CONTROLLED_RETRY_OUTBOX_TASK_NAME) == 1
+    config = TASK_CONFIGS[CPS_CONTROLLED_RETRY_OUTBOX_TASK_NAME]
+    assert config["task_module"] == "app.scheduler_module.tasks.cps_retry_outbox_task"
+    assert config["task_function"] == "process_cps_retry_outbox_task"
+    assert config["cron_expression"] == "*/1 * * * *"
