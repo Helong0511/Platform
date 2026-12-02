@@ -20,6 +20,7 @@
             <el-table-column prop="advertiser_id" label="广告主 ID" width="100" />
             <el-table-column prop="publisher_id" label="渠道 ID" width="100" />
             <el-table-column prop="currency" label="币种" width="90" />
+            <el-table-column prop="currency_source" label="币种来源" min-width="160" />
             <el-table-column prop="decision" label="决策" width="130">
               <template #default="{ row }">{{ row.decision === 'volume_deducted' ? '扣量' : '转发' }}</template>
             </el-table-column>
@@ -45,6 +46,7 @@
             <el-table-column prop="deducted_amount" label="扣金额" width="110" />
             <el-table-column prop="final_amount" label="最终金额" width="120" />
             <el-table-column prop="currency" label="币种" width="80" />
+            <el-table-column prop="currency_source" label="币种来源" min-width="160" />
           </el-table>
           <div class="pagination">
             <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="decisionTotal"
@@ -64,6 +66,7 @@
             <el-table-column prop="cps_decision" label="CPS 决策" width="110" />
             <el-table-column prop="cps_final_amount" label="下游金额" width="120" />
             <el-table-column prop="currency" label="币种" width="80" />
+            <el-table-column prop="currency_source" label="币种来源" min-width="160" />
           </el-table>
           <div class="pagination">
             <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="logTotal"
