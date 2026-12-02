@@ -70,14 +70,14 @@
           </el-table>
           <div class="pagination">
             <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="logTotal"
-              :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="loadActiveTab" @size-change="loadActiveTab" />
+              :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="loadActiveTab" @size-change="handlePageSizeChange" />
           </div>
         </el-tab-pane>
 
         <el-tab-pane label="未知投递核对" name="unknown">
           <el-alert type="warning" :closable="false" class="note"
-            title="未知结果不会自动重发。只有取得下游证据并由管理员核对后，才能确认已送达；确认未送达仍需后续受控补发流程。" />
-          <el-table v-loading="loading" :data="unknownRows" stripe>
+            title="未知结果不会自动重发。确认未送达后可提交受控补发申请，但必须由另一位管理员审批，且 Worker 生产开关默认关闭。" />
+          <el-table v-loading="loading" :data="unknownRows" stripe empty-text="暂无未知投递记录">
             <el-table-column prop="created_at" label="发生时间" min-width="170" />
             <el-table-column prop="conversion_id" label="转化 ID" min-width="160" />
             <el-table-column prop="platform" label="平台" min-width="110" />
@@ -90,7 +90,7 @@
             <el-table-column label="最近核对" min-width="150">
               <template #default="{ row }">{{ row.latest_review_outcome || '尚未核对' }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="310" fixed="right">
+            <el-table-column label="操作" width="410" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" type="primary" @click="openReview(row)">人工核对</el-button>
                 <el-button v-if="row.can_request_retry" size="small" type="warning" @click="openRetryRequest(row)">申请受控补发</el-button>
@@ -103,7 +103,7 @@
             <el-pagination v-model:current-page="unknownPage" v-model:page-size="unknownPageSize"
               :total="unknownTotal" :page-sizes="[20, 50, 100]"
               layout="total, sizes, prev, pager, next"
-              @current-change="loadActiveTab" @size-change="loadActiveTab" />
+              @current-change="loadActiveTab" @size-change="handlePageSizeChange" />
           </div>
         </el-tab-pane>
       </el-tabs>
