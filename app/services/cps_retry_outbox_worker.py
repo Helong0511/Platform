@@ -102,6 +102,7 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
                 CPSForwardRetryOutbox.status == "processing",
                 or_(
                     CPSForwardRetryOutbox.lease_token.is_(None),
+                    func.length(CPSForwardRetryOutbox.lease_token) != 32,
                     CPSForwardRetryOutbox.lease_expires_at.is_(None),
                     CPSForwardRetryOutbox.lease_expires_at <= get_app_now_sql_expression(),
                 ),
@@ -312,6 +313,7 @@ async def _finalize_outbox(
             select(CPSForwardRetryAttempt)
             .where(CPSForwardRetryAttempt.id == attempt_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         outbox = await db.scalar(
             select(CPSForwardRetryOutbox)
