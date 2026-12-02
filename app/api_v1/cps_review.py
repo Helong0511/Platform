@@ -117,6 +117,9 @@ async def list_unknown_decisions(
             "has_active_retry_attempt": active_attempt is not None,
             "can_request_retry": can_request_retry,
         })
+    return {
+        "success": True,
+        "data": data,
         "total": int(total or 0),
         "page": page,
         "page_size": page_size,
