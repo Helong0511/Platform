@@ -120,8 +120,14 @@ const mockApi = async (page) => {
             decision: 'forward', forward_status: 'sent', original_amount: '10.00',
             deducted_amount: '0.00', final_amount: '10.00', currency: 'USD',
             currency_source: 'advertiser'
+          }, {
+            id: 9, created_at: '2026-12-02T09:01:00', conversion_id: 'e2e-cps-unknown',
+            advertiser_name: 'E2E 上游广告主', publisher_name: 'E2E 下游渠道',
+            decision: 'forward', forward_status: 'unknown', original_amount: '10.00',
+            deducted_amount: '0.00', final_amount: '10.00', currency: 'USD',
+            currency_source: 'advertiser'
           }],
-          total: 1, page: 1, page_size: 20, total_pages: 1
+          total: 2, page: 1, page_size: 20, total_pages: 1
         })
       });
       return;
@@ -436,6 +442,12 @@ try {
     await page.locator('.el-dialog:visible').last().getByText('requested', { exact: true }).waitFor({ timeout: 10000 });
     await page.locator('.el-dialog:visible').last().locator('.el-dialog__headerbtn').click();
     await page.locator('.el-dialog:visible').first().locator('.el-dialog__headerbtn').click();
+    await page.getByRole('tab', { name: '扣量决策明细' }).click();
+    const resolvedDecisionRow = page.locator('.el-tabs__content .el-tab-pane:visible .el-table__row')
+      .filter({ hasText: 'e2e-cps-unknown' });
+    await resolvedDecisionRow.getByRole('button', { name: '补发记录' }).click();
+    await page.locator('.el-dialog:visible').getByText('approved', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('.el-dialog:visible').last().locator('.el-dialog__headerbtn').click();
 
     await page.getByRole('button', { name: /退出登录/ }).click();
     await page.getByText('确定要退出登录吗？', { exact: false }).waitFor({ timeout: 5000 });
