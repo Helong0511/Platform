@@ -421,33 +421,28 @@ const fetchData = async () => {
       click_id: searchForm.click_id || null
     }
     
-    // 转换日期格式：从 YYYY-MM-DD HH:mm:ss 转换为 YYYY-MM-DD
-    if (searchForm.start_time) {
-      params.start_date = searchForm.start_time.split(' ')[0] // 只取日期部分
-    }
-    if (searchForm.end_time) {
-      params.end_date = searchForm.end_time.split(' ')[0] // 只取日期部分
-    }
+    if (searchForm.start_time) params.start_date = searchForm.start_time.split(' ')[0]
+    if (searchForm.end_time) params.end_date = searchForm.end_time.split(' ')[0]
     
-    // 移除空值
     Object.keys(params).forEach(key => {
-      if (params[key] === null || params[key] === undefined || params[key] === '') {
-        delete params[key]
-      }
+      if (params[key] === null || params[key] === undefined || params[key] === '') delete params[key]
     })
     
     const response = await getDeductionLogs(params)
-    // response已经是标准分页格式，直接使用data和total字段
+    if (requestSequence !== fetchRequestSequence) return
     tableData.value = response.data || []
     pagination.total = response.total || 0
   } catch (error) {
-    ElMessage.error('获取日志列表失败：' + (error.message || '未知错误'))
+    if (requestSequence === fetchRequestSequence) {
+      ElMessage.error('获取日志列表失败：' + (error.message || '未知错误'))
+    }
   } finally {
-    loading.value = false
+    if (requestSequence === fetchRequestSequence) loading.value = false
   }
 }
 
 // 日期范围变化
+
 const handleDateChange = (dates) => {
   if (dates && dates.length === 2) {
     searchForm.start_time = dates[0]
@@ -616,15 +611,12 @@ onMounted(() => {
     const year = date.getFullYear()
     const month = String(date.getMonth() + 1).padStart(2, '0')
     const day = String(date.getDate()).padStart(2, '0')
-    const hours = String(date.getHours()).padStart(2, '0')
-    const minutes = String(date.getMinutes()).padStart(2, '0')
-    const seconds = String(date.getSeconds()).padStart(2, '0')
-    return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`
+    return `${year}-${month}-${day}`
   }
   
   dateRange.value = [
-    formatDateTime(start),
-    formatDateTime(end)
+    formatDate(start),
+    formatDate(end)
   ]
   searchForm.start_time = dateRange.value[0]
   searchForm.end_time = dateRange.value[1]
