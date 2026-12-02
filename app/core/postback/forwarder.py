@@ -19,6 +19,7 @@ from datetime import datetime
 from urllib.parse import urlsplit, urlunsplit
 from types import SimpleNamespace
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import (
