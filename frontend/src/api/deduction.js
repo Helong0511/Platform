@@ -126,3 +126,18 @@ export function exportDeductionStats(params) {
     { defaultFilename: '扣量统计.xlsx' }
   );
 }
+
+
+/**
+ * 使用统一认证请求下载扣量执行日志，避免 window.open 丢失认证上下文。
+ */
+export function exportDeductionLogs(params) {
+  return requestBlobDownload(
+    {
+      url: '/api/v1/conversion-deductions/logs/export',
+      method: 'get',
+      params
+    },
+    { defaultFilename: '扣量日志.xlsx' }
+  );
+}
