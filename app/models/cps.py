@@ -49,6 +49,9 @@ class CPSForwardDecision(Base):
     volume_deduction_ratio = Column(Numeric(7, 6), nullable=False, default=0, server_default=text("0"))
     amount_deduction_ratio = Column(Numeric(7, 6), nullable=False, default=0, server_default=text("0"))
     rule_snapshot = Column(Text, nullable=False)
+    # URL、方法、认证引用及参数模板版本的 AEAD 加密快照；明文不得进入普通 JSON/日志。
+    target_snapshot_ciphertext = Column(Text, nullable=True)
+    target_snapshot_key_version = Column(String(32), nullable=True)
     created_at = Column(DateTime, nullable=False, default=get_app_now_naive)
     updated_at = Column(DateTime, nullable=False, default=get_app_now_naive, onupdate=get_app_now_naive)
     __table_args__ = (

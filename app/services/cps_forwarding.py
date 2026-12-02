@@ -6,6 +6,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import select
 from app.models.models import CPSBindingConfig, CPSForwardDecision, PostbackForwardQueue, Publisher
+from app.services.cps_target_snapshot import encrypt_target_snapshot
 from app.core.utils import get_app_now_naive
 from app.core.config import settings
 from app.core.url.url_params_util import build_click_association_payload
@@ -243,8 +244,12 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
             publisher = await db.get(Publisher, publisher_id)
             can_forward = bool(publisher and publisher.is_active and publisher.postback_url)
             target_fingerprint = cps_publisher_target_fingerprint(publisher)
-            # 缺少可验证的目标指纹时，首次决策即停车；不创建一个必然无法安全投递的 pending 队列。
-            target_fingerprint_available = bool(target_fingerprint)
+            encrypted_target_snapshot = (
+                encrypt_target_snapshot(publisher, target_fingerprint, key)
+                if publisher and target_fingerprint else None
+            )
+            # 独立快照密钥缺失/无效时首次决策即停车，不允许明文降级。
+            target_fingerprint_available = bool(target_fingerprint and encrypted_target_snapshot)
             snapshot = {
                 "binding_config_id": config.id,
                 "advertiser_id": int(advertiser_id),
@@ -263,6 +268,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 "publisher_target_fingerprint_version": 2,
                 "publisher_target_fingerprint": target_fingerprint,
                 "publisher_target_fingerprint_state": "available" if target_fingerprint_available else "unavailable_parked",
+                "target_snapshot_schema_version": 1 if encrypted_target_snapshot else None,
                 "conversion_source_fingerprint": cps_conversion_source_fingerprint(conversion),
                 "click_association_fingerprint": cps_click_association_fingerprint(click_association, publisher_id),
             }
@@ -288,6 +294,8 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 volume_deduction_ratio=volume_ratio,
                 amount_deduction_ratio=amount_ratio,
                 rule_snapshot=json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                target_snapshot_ciphertext=encrypted_target_snapshot[0] if encrypted_target_snapshot else None,
+                target_snapshot_key_version=encrypted_target_snapshot[1] if encrypted_target_snapshot else None,
             )
             db.add(existing)
             await db.flush()

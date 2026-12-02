@@ -16,6 +16,7 @@ import logging
 import json
 from typing import Dict, Any, Optional
 from datetime import datetime
+from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +32,7 @@ from app.core.postback.forwarding.success_checker import SuccessChecker
 from app.core.utils import get_app_now_naive
 from app.core.third_party_currency import resolve_currency
 from app.services.telegram_notification_service import TelegramNotificationService
+from app.services.cps_target_snapshot import decrypt_target_snapshot
 from app.services.cps_forwarding import (
     cps_decision_matches_conversion,
     cps_decision_allows_delivery,
@@ -315,19 +317,55 @@ class PostbackForwarder:
                 )
                 raise RuntimeError("CPS 点击归因上下文与首次决策快照不一致，已停车并需人工核对")
 
-        # CPS 决策必须绑定首次决策时的下游目标配置指纹；缺失或变化均停车。
-        # 旧决策没有该指纹时不猜测目标，避免配置轮换后把历史转化发往新地址。
+        # 新决策从 AEAD 加密快照恢复首次目标配置，不读取当前 Publisher 的新 URL/方法。
+        # 旧决策没有加密快照时仅保留历史指纹兼容校验；不猜测、不重定向历史投递。
         if cps_decision is not None:
-            if not _cps_target_fingerprint_matches(cps_decision, publisher):
+            ciphertext = getattr(cps_decision, "target_snapshot_ciphertext", None)
+            if ciphertext:
+                try:
+                    if not publisher or not publisher.is_active:
+                        raise ValueError("CPS publisher is missing or inactive")
+                    target_snapshot = decrypt_target_snapshot(
+                        ciphertext,
+                        str(cps_decision.target_snapshot_key_version or ""),
+                        str(cps_decision.idempotency_key or ""),
+                    )
+                    decision_fingerprint = str(decision_snapshot.get("publisher_target_fingerprint") or "")
+                    if target_snapshot.get("target_config_version") != decision_fingerprint:
+                        raise ValueError("CPS encrypted target snapshot version mismatch")
+                    if target_snapshot.get("parameter_template_version") != "publisher-postback-v1":
+                        raise ValueError("unsupported CPS parameter template version")
+                    # 当前模型尚无认证凭据注入器；遇到引用必须停车，禁止静默忽略认证配置。
+                    if target_snapshot.get("auth_credential_ref") or target_snapshot.get("auth_credential_version"):
+                        raise ValueError("CPS auth credential reference is not supported by this worker")
+                    # 不复制/修改 SQLAlchemy ORM 实体，避免浅拷贝共享 ORM state 导致快照值污染持久化配置。
+                    publisher = SimpleNamespace(
+                        publisher_name=publisher.publisher_name,
+                        is_active=publisher.is_active,
+                        postback_url=target_snapshot["url"],
+                        postback_method=target_snapshot["method"],
+                        postback_success_check=target_snapshot.get("success_check") or None,
+                    )
+                except Exception as exc:
+                    cps_decision.forward_status = "unknown"
+                    cps_decision.updated_at = get_app_now_naive()
+                    await db.commit()
+                    logger.critical(
+                        "CPS 加密目标快照不可用，已在 HTTP 前停车：decision_id=%s reason=%s",
+                        cps_decision.id,
+                        type(exc).__name__,
+                    )
+                    raise RuntimeError("CPS 加密目标快照无法验证，已停车并需人工核对") from exc
+            elif not _cps_target_fingerprint_matches(cps_decision, publisher):
                 cps_decision.forward_status = "unknown"
                 cps_decision.updated_at = get_app_now_naive()
                 await db.commit()
                 logger.critical(
-                    "CPS 下游目标配置与决策快照不一致或快照缺失，已在 HTTP 前停车：decision_id=%s publisher_id=%s",
+                    "CPS 历史目标指纹不一致或快照缺失，已在 HTTP 前停车：decision_id=%s publisher_id=%s",
                     cps_decision.id,
                     publisher_id,
                 )
-                raise RuntimeError("CPS 下游目标配置与首次决策快照不一致，已停车并需人工核对")
+                raise RuntimeError("CPS 历史目标配置无法验证，已停车并需人工核对")
 
         # 检查渠道是否存在且有 postback_url
         if not publisher or not publisher.postback_url:

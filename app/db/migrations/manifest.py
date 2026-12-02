@@ -301,6 +301,12 @@ MIGRATION_MANIFEST: tuple[Migration, ...] = (
         sha256="72fb17109fe112bc85026468a698741a59649a3fd96d7355405b08381dc5e3e7",
         depends_on=("20261201_cps_z_currency_source_snapshot",),
     ),
+    Migration(
+        revision="20261202_cps_z_target_snapshot_encryption",
+        path="sql/migrations/20261202_cps_z_target_snapshot_encryption.sql",
+        sha256="41436079a3eb774a807a30eb06b57e0ffae68786c5f831b10ed030032f38a666",
+        depends_on=("20261202_cps_forward_review_audit",),
+    ),
 
 )
 

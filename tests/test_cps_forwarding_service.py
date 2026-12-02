@@ -14,6 +14,13 @@ from app.services.cps_forwarding import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _cps_snapshot_test_key(monkeypatch):
+    import base64
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY", base64.urlsafe_b64encode(b"t" * 32).decode("ascii"))
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY_VERSION", "test-v1")
+
+
 class _Result:
     def __init__(self, value=None):
         self.value = value
@@ -117,6 +124,8 @@ async def test_cps_fans_out_to_each_active_publisher_with_independent_amount_sna
     assert all(len(json.loads(item.rule_snapshot)["conversion_source_fingerprint"]) == 64 for item in decisions)
     assert all(len(json.loads(item.rule_snapshot)["click_association_fingerprint"]) == 64 for item in decisions)
     assert all(json.loads(item.rule_snapshot)["publisher_target_fingerprint_version"] == 2 for item in decisions)
+    assert all(item.target_snapshot_ciphertext for item in decisions)
+    assert all(item.target_snapshot_key_version == "test-v1" for item in decisions)
     assert all('"currency_source":"upstream_payload"' in item.rule_snapshot for item in decisions)
 
 
