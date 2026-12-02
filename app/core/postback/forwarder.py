@@ -212,7 +212,7 @@ class PostbackForwarder:
         logger.info("转化记录已加载：record_id=%s", conversion.id)
         logger.info(f"平台: {conversion.platform}")
         logger.info("Click ID 是否存在：present=%s", bool(conversion.click_id))
-        logger.info(f"接收到的 payout: {conversion.payout}")
+        logger.info("接收到 payout 字段：present=%s", conversion.payout is not None)
         
         # ========== 第 1 步：获取渠道信息 ==========
         publisher_id = None  # 渠道 ID
@@ -512,7 +512,7 @@ class PostbackForwarder:
         # 详细日志：转化数据
         logger.info(f"=== 转化数据 ===")
         logger.info("转化数据字段数：%s", len(conversion_data))
-        logger.info(f"payout: {conversion_data.get('payout')}")
+        logger.info("转发金额已从 CPS 决策快照绑定：%s", cps_decision is not None)
         logger.info(f"event_name: {conversion_data.get('event_name')}")
         
         # ========== 第 3 步：构建 URL ==========
