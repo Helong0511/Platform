@@ -16,7 +16,7 @@ async def process_cps_retry_outbox_task():
         stats = await process_cps_retry_outbox_batch(batch_size=1)
         duration = (datetime.now(timezone.utc) - started).total_seconds()
         message = (
-            f"enabled={stats['enabled']} claimed={stats['claimed']} "
+            f"enabled={stats['enabled']} recovery_only={stats['recovery_only']} claimed={stats['claimed']} "
             f"sent={stats['sent']} failed={stats['failed']} "
             f"unknown={stats['unknown']} expired_parked={stats['expired_parked']} "
             f"lease_lost={stats['lease_lost']} duration={duration:.2f}s"
