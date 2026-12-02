@@ -93,14 +93,17 @@ def resolve_cps_postback_auth_headers(credential_ref: str, credential_version: s
         raise ValueError("CPS postback credential headers are invalid")
 
     validated: dict[str, str] = {}
+    seen_names: set[str] = set()
     for name, value in headers.items():
         if not isinstance(name, str) or not _HEADER_NAME.fullmatch(name):
             raise ValueError("CPS postback credential header name is invalid")
-        if name.lower() in _BLOCKED_HEADERS:
+        normalized_name = name.lower()
+        if normalized_name in _BLOCKED_HEADERS or normalized_name in seen_names:
             raise ValueError("CPS postback credential header is not allowed")
+        seen_names.add(normalized_name)
         if not isinstance(value, str) or not value or len(value) > _MAX_HEADER_VALUE_LENGTH:
             raise ValueError("CPS postback credential header value is invalid")
-        if any(char in value for char in ("\\r", "\\n", "\\x00")):
+        if any(char in value for char in ("\r", "\n", "\x00")):
             raise ValueError("CPS postback credential header value is invalid")
         validated[name] = value
     return validated
