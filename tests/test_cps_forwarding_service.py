@@ -14,6 +14,13 @@ from app.services.cps_forwarding import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _cps_snapshot_test_key(monkeypatch):
+    import base64
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY", base64.urlsafe_b64encode(b"t" * 32).decode("ascii"))
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY_VERSION", "test-v1")
+
+
 class _Result:
     def __init__(self, value=None):
         self.value = value
