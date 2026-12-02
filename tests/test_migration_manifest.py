@@ -83,7 +83,7 @@ def test_manifest_rejects_unknown_or_forward_dependency(tmp_path: Path):
 
 
 def test_manifest_is_explicit_and_contains_no_unreviewed_files():
-    assert len(MIGRATION_MANIFEST) == 45
+    assert len(MIGRATION_MANIFEST) == 46
     assert any(
         item.revision == "20261125_cloak_postback_currency_no_default"
         for item in MIGRATION_MANIFEST
@@ -108,6 +108,7 @@ def test_manifest_is_explicit_and_contains_no_unreviewed_files():
     assert any(item.revision == "20261202_cps_forward_review_audit" for item in MIGRATION_MANIFEST)
     assert any(item.revision == "20261202_cps_z_target_snapshot_encryption" for item in MIGRATION_MANIFEST)
     assert any(item.revision == "20261202_cps_zz_publisher_target_config_version" for item in MIGRATION_MANIFEST)
+    assert any(item.revision == "20261202_cps_zzz_publisher_auth_config_version" for item in MIGRATION_MANIFEST)
     assert any(item.revision == "20261126_third_party_outbox_api_version_snapshot" for item in MIGRATION_MANIFEST)
     assert all(item.path.startswith("sql/migrations/") for item in MIGRATION_MANIFEST)
 

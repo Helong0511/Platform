@@ -47,6 +47,9 @@ class PublisherBase(BaseSchema):
 """
 
 class PublisherCreate(PublisherBase):
+    postback_auth_credential_ref: Optional[str] = Field(None, max_length=128, description="认证凭据引用，不填写明文密钥")
+    postback_auth_credential_version: Optional[str] = Field(None, max_length=64, description="认证凭据版本")
+    postback_parameter_template_version: str = Field('publisher-postback-v1', min_length=1, max_length=64, description="Postback 参数模板版本")
     """
     创建渠道
     
@@ -72,6 +75,9 @@ class PublisherUpdate(BaseSchema):
     postback_method: Optional[str] = Field(None, description="Postback请求方式：GET/POST")
     postback_success_check: Optional[str] = Field(None,
                                                   description="转发成功检查配置（JSON格式，用于检查响应内容是否表示成功）")
+    postback_auth_credential_ref: Optional[str] = Field(None, max_length=128, description="认证凭据引用，不填写明文密钥")
+    postback_auth_credential_version: Optional[str] = Field(None, max_length=64, description="认证凭据版本")
+    postback_parameter_template_version: Optional[str] = Field(None, min_length=1, max_length=64, description="Postback 参数模板版本")
     client_id: Optional[int] = Field(None, description="关联的客户ID（可选）")
     is_active: Optional[bool] = Field(None, description="是否激活")
 

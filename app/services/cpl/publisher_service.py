@@ -227,6 +227,11 @@ class PublisherService(BaseService[Publisher]):
                     detail=error_msg
                 )
 
+        auth_ref = publisher_data.get('postback_auth_credential_ref')
+        auth_version = publisher_data.get('postback_auth_credential_version')
+        if bool(auth_ref) != bool(auth_version):
+            raise_api_exception(ErrorCode.INVALID_INPUT, detail="认证凭据引用与版本必须同时提供")
+
         # 创建渠道
         publisher = Publisher(
             publisher_name=publisher_data['publisher_name'],
@@ -235,6 +240,9 @@ class PublisherService(BaseService[Publisher]):
             postback_url=publisher_data.get('postback_url'),
             postback_method=publisher_data.get('postback_method', 'GET'),
             postback_success_check=publisher_data.get('postback_success_check'),
+            postback_auth_credential_ref=auth_ref,
+            postback_auth_credential_version=auth_version,
+            postback_parameter_template_version=publisher_data.get('postback_parameter_template_version', 'publisher-postback-v1'),
             cps_target_config_version=1,
             client_id=publisher_data.get('client_id'),
             is_active=publisher_data.get('is_active', True)
@@ -286,11 +294,20 @@ class PublisherService(BaseService[Publisher]):
         publisher = await self.get_publisher_by_id(publisher_id, current_user, include_client=False)
 
         # 目标配置版本只随影响下游请求目标的字段变化；版本递增使用数据库原子表达式。
-        target_config_fields = ('postback_url', 'postback_method', 'postback_success_check', 'is_active')
+        target_config_fields = (
+            'postback_url', 'postback_method', 'postback_success_check', 'is_active',
+            'postback_auth_credential_ref', 'postback_auth_credential_version',
+            'postback_parameter_template_version',
+        )
         target_config_changed = any(
             key in publisher_data and publisher_data[key] != getattr(publisher, key, None)
             for key in target_config_fields
         )
+
+        next_auth_ref = publisher_data.get('postback_auth_credential_ref', publisher.postback_auth_credential_ref)
+        next_auth_version = publisher_data.get('postback_auth_credential_version', publisher.postback_auth_credential_version)
+        if bool(next_auth_ref) != bool(next_auth_version):
+            raise_api_exception(ErrorCode.INVALID_INPUT, detail="认证凭据引用与版本必须同时提供")
 
         # 验证Postback URL占位符（如果修改）
         if 'postback_url' in publisher_data and publisher_data['postback_url']:
@@ -316,6 +333,12 @@ class PublisherService(BaseService[Publisher]):
             publisher.postback_method = publisher_data['postback_method']
         if 'postback_success_check' in publisher_data:
             publisher.postback_success_check = publisher_data['postback_success_check']
+        if 'postback_auth_credential_ref' in publisher_data:
+            publisher.postback_auth_credential_ref = publisher_data['postback_auth_credential_ref']
+        if 'postback_auth_credential_version' in publisher_data:
+            publisher.postback_auth_credential_version = publisher_data['postback_auth_credential_version']
+        if 'postback_parameter_template_version' in publisher_data:
+            publisher.postback_parameter_template_version = publisher_data['postback_parameter_template_version']
         if 'postback_method' not in publisher_data and publisher.postback_method is None:
             # 如果 postback_method 为 None，设置为默认值 GET
             publisher.postback_method = 'GET'
