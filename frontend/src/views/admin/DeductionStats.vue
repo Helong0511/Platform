@@ -352,6 +352,8 @@ import { logger } from '@/utils/logger'
 import { formatCurrency } from '@/utils/currencyFormat'
 
 const loading = ref(false)
+const exporting = ref(false)
+let fetchStatsSequence = 0
 const dateRange = ref([])
 const stats = ref({})
 const detailStats = ref([])
@@ -383,6 +385,7 @@ const publisherOptions = ref([])
 
 // 获取统计数据
 const fetchStats = async () => {
+  const requestSequence = ++fetchStatsSequence
   loading.value = true
   try {
     // 转换日期格式：从 YYYY-MM-DD HH:mm:ss 转换为 YYYY-MM-DD
@@ -407,6 +410,7 @@ const fetchStats = async () => {
     
     // getDeductionStats使用returnDataOnly: true，直接返回数据对象
     const data = await getDeductionStats(params)
+    if (requestSequence !== fetchStatsSequence) return
     if (data) {
       stats.value = {
         original_volume: data.original_volume || 0,
@@ -424,22 +428,25 @@ const fetchStats = async () => {
       
       // 如果分组了，需要加载名称信息
       if (filterForm.group_by && detailStats.value.length > 0) {
-        await loadGroupNames()
+        await loadGroupNames(requestSequence)
       }
-      
+      if (requestSequence !== fetchStatsSequence) return
       // 更新图表
       await nextTick()
-      updateCharts()
+      if (requestSequence === fetchStatsSequence) updateCharts()
     }
   } catch (error) {
-    ElMessage.error('获取统计数据失败：' + (error.message || '未知错误'))
+    if (requestSequence === fetchStatsSequence) {
+      ElMessage.error('获取统计数据失败：' + (error.message || '未知错误'))
+    }
   } finally {
-    loading.value = false
+    if (requestSequence === fetchStatsSequence) loading.value = false
   }
 }
 
 // 加载分组名称
-const loadGroupNames = async () => {
+const loadGroupNames = async (requestSequence) => {
+  if (requestSequence !== fetchStatsSequence) return
   try {
     if (filterForm.group_by === 'advertiser') {
       // 分页加载所有广告主
@@ -449,6 +456,7 @@ const loadGroupNames = async () => {
       let hasMore = true
       
       while (hasMore) {
+        if (requestSequence !== fetchStatsSequence) return
         try {
           const advertiserRes = await getAdvertisers({ page, page_size: pageSize })
           // advertiserRes已经是标准分页格式，直接使用data和total字段
@@ -464,6 +472,7 @@ const loadGroupNames = async () => {
         }
       }
       
+      if (requestSequence !== fetchStatsSequence) return
       const advertiserMap = new Map(allAdvertisers.map(a => [a.id, a.advertiser_name]))
       detailStats.value = detailStats.value.map(item => ({
         ...item,
@@ -494,6 +503,7 @@ const loadGroupNames = async () => {
         }
       }
       
+      if (requestSequence !== fetchStatsSequence) return
       const offerMap = new Map(allOffers.map(o => [o.id, o.offer_name]))
       detailStats.value = detailStats.value.map(item => ({
         ...item,
@@ -524,6 +534,7 @@ const loadGroupNames = async () => {
         }
       }
       
+      if (requestSequence !== fetchStatsSequence) return
       const publisherMap = new Map(allPublishers.map(p => [p.id, p.publisher_name]))
       detailStats.value = detailStats.value.map(item => ({
         ...item,
@@ -570,36 +581,22 @@ const handleRefresh = () => {
 }
 
 // 导出统计
-const handleExport = () => {
+const handleExport = async () => {
+  if (exporting.value || loading.value) return
+  exporting.value = true
   try {
-    // 构建导出参数（使用当前筛选条件）
-    const params = new URLSearchParams()
-    if (filterForm.start_time) {
-      params.append('start_date', filterForm.start_time.split(' ')[0])
-    }
-    if (filterForm.end_time) {
-      params.append('end_date', filterForm.end_time.split(' ')[0])
-    }
-    if (filterForm.group_by) {
-      params.append('group_by', filterForm.group_by)
-    }
-    if (filterForm.advertiser_id) {
-      params.append('advertiser_id', filterForm.advertiser_id.toString())
-    }
-    if (filterForm.offer_id) {
-      params.append('offer_id', filterForm.offer_id.toString())
-    }
-    if (filterForm.publisher_id) {
-      params.append('publisher_id', filterForm.publisher_id.toString())
-    }
-    
-    // 使用window.open下载文件
-    const url = `/api/v1/conversion-deductions/stats/export?${params.toString()}`
-    window.open(url, '_blank')
-    
-    ElMessage.success('导出请求已发送，请稍候...')
-  } catch (error) {
-    ElMessage.error('导出失败：' + (error.message || '未知错误'))
+    const params = {}
+    if (filterForm.start_time) params.start_date = filterForm.start_time.split(' ')[0]
+    if (filterForm.end_time) params.end_date = filterForm.end_time.split(' ')[0]
+    if (filterForm.group_by) params.group_by = filterForm.group_by
+    if (filterForm.advertiser_id != null) params.advertiser_id = filterForm.advertiser_id
+    if (filterForm.offer_id != null) params.offer_id = filterForm.offer_id
+    if (filterForm.publisher_id != null) params.publisher_id = filterForm.publisher_id
+
+    const downloaded = await exportDeductionStats(params)
+    if (downloaded) ElMessage.success('扣量统计文件下载成功')
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -983,6 +980,7 @@ const disposeCharts = () => {
 }
 
 onBeforeUnmount(() => {
+  fetchStatsSequence += 1
   disposeCharts()
 })
 </script>
