@@ -28,20 +28,6 @@ def _event_publisher_identity(conversion, advertiser_id: int, publisher_id: int)
     )
 
 
-def cps_decision_matches_conversion(decision, conversion, publisher_id: int, advertiser_id=None) -> bool:
-    """拒绝把其他转化或其他配对的 CPS 金额快照用于当前下游请求。"""
-    expected_advertiser_id = getattr(conversion, "advertiser_id", None) or advertiser_id
-    return bool(
-        decision
-        and expected_advertiser_id is not None
-        and decision.publisher_id == publisher_id
-        and decision.advertiser_id == int(expected_advertiser_id)
-        and decision.platform == str(getattr(conversion, "platform", None) or "")
-        and decision.conversion_id == str(getattr(conversion, "conversion_id", None) or "")
-        and decision.event_name == str(getattr(conversion, "event_name", None) or "")
-    )
-
-
 def _idempotency_key(identity: tuple[str, str, str, int, int]) -> str:
     payload = "\x1f".join(str(value) for value in identity).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
