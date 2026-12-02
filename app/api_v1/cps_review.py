@@ -154,7 +154,9 @@ async def review_unknown_decision(
             .with_for_update()
         )
         retry_attempt.status, next_outbox_status = cps_retry_review_resolution(
-            retry_attempt.status, payload.outcome
+            retry_attempt.status,
+            payload.outcome,
+            dispatch_count=int(retry_outbox.dispatch_count or 0) if retry_outbox is not None else 0,
         )
         if retry_outbox is not None:
             retry_outbox.status = next_outbox_status
