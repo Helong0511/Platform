@@ -20,6 +20,7 @@ from app.models.models import (
     CPSForwardDecision,
     CPSForwardReviewAudit,
     CPSForwardRetryAttempt,
+    CPSForwardRetryAudit,
     CPSForwardRetryOutbox,
     PostbackConversion,
 )
@@ -116,10 +117,21 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
             outbox.status = "sent"
             attempt.status = "sent"
             sent_count += 1
+            audit_action = "sent"
+            audit_reason = "租约过期恢复时原决策已持久化 sent；仅修复 Outbox，不重复发送"
         else:
             outbox.status = "unknown"
             attempt.status = "unknown"
             unknown_count += 1
+            audit_action = "lease_expired"
+            audit_reason = "processing 租约过期，已停车 unknown；需要人工核对下游"
+        db.add(CPSForwardRetryAudit(
+            attempt_id=attempt.id,
+            actor_user_id=None,
+            actor_type="system",
+            action=audit_action,
+            reason=audit_reason,
+        ))
         outbox.lease_token = None
         outbox.lease_expires_at = None
 
@@ -176,6 +188,13 @@ async def _claim_next_outbox() -> tuple[int, int, int, str] | None:
                 outbox.lease_expires_at = None
                 if attempt.status == "approved":
                     attempt.status = "failed"
+                db.add(CPSForwardRetryAudit(
+                    attempt_id=attempt.id,
+                    actor_user_id=None,
+                    actor_type="system",
+                    action="failed",
+                    reason="发送前校验失败；未发起 HTTP 请求",
+                ))
                 await db.commit()
                 logger.warning("CPS retry Outbox preflight rejected: outbox_id=%s", outbox_id)
                 return (-1, -1, -1, "")
@@ -333,6 +352,18 @@ async def _finalize_outbox(
             outcome = "sent"
         outbox.status = outcome
         attempt.status = outcome
+        audit_reason = {
+            "sent": "受控补发已完成，原 CPS 决策已持久化 sent",
+            "failed": "发送前条件不满足或原转化源无法唯一还原；未发起 HTTP 请求",
+            "unknown": "发送结果无法确定，已停车并要求人工核对下游",
+        }[outcome]
+        db.add(CPSForwardRetryAudit(
+            attempt_id=attempt.id,
+            actor_user_id=None,
+            actor_type="system",
+            action=outcome,
+            reason=audit_reason,
+        ))
         outbox.lease_token = None
         outbox.lease_expires_at = None
         await db.commit()
