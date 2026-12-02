@@ -495,7 +495,7 @@ try {
     await loginAs(page, 'e2e_admin');
     await page.waitForURL('**/app/dashboard', { timeout: 15000 });
     await page.goto(baseURL + '/app/admin/deduction-stats');
-    await page.getByText('扣减统计', { exact: true }).waitFor({ timeout: 15000 });
+    await page.locator('.deduction-stats .header-title').waitFor({ timeout: 15000 });
     await page.waitForFunction(() => {
       const button = [...document.querySelectorAll('button')].find((item) => item.innerText.includes('导出统计'));
       return button && !button.disabled;
