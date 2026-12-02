@@ -18,6 +18,30 @@ _THREE_DECIMAL_CURRENCIES = frozenset({"BHD", "IQD", "JOD", "KWD", "LYD", "OMR",
 _FOUR_DECIMAL_CURRENCIES = frozenset({"CLF", "UYW"})
 
 
+def cps_decision_matches_conversion(
+    decision,
+    conversion,
+    publisher_id: int,
+    advertiser_id: int | None = None,
+) -> bool:
+    """Fail-closed 校验持久化 CPS 决策是否属于当前转化及上下游配对。"""
+    if decision is None or conversion is None:
+        return False
+    resolved_advertiser_id = getattr(conversion, "advertiser_id", None) or advertiser_id
+    if resolved_advertiser_id is None:
+        return False
+    try:
+        return (
+            int(decision.advertiser_id) == int(resolved_advertiser_id)
+            and int(decision.publisher_id) == int(publisher_id)
+            and str(decision.platform or "") == str(conversion.platform or "")
+            and str(decision.conversion_id or "") == str(conversion.conversion_id or "")
+            and str(decision.event_name or "") == str(conversion.event_name or "")
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 def _event_publisher_identity(conversion, advertiser_id: int, publisher_id: int) -> tuple[str, str, str, int, int]:
     return (
         str(conversion.platform or ""),

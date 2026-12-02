@@ -31,6 +31,7 @@ from app.core.postback.forwarding.success_checker import SuccessChecker
 from app.core.utils import get_app_now_naive
 from app.core.third_party_currency import resolve_currency
 from app.services.telegram_notification_service import TelegramNotificationService
+from app.services.cps_forwarding import cps_decision_matches_conversion
 from app.core.url.url_params_util import (
     build_click_association_payload,
     scalar_query_value,
@@ -209,8 +210,17 @@ class PostbackForwarder:
         cps_decision = None
         if cps_decision_id is not None:
             cps_decision = await db.get(CPSForwardDecision, cps_decision_id)
-            if not cps_decision or cps_decision.publisher_id != publisher_id:
-                raise RuntimeError("CPS 转发决策不存在或目标渠道不匹配，拒绝发送")
+            decision_advertiser_id = (
+                getattr(conversion, "advertiser_id", None)
+                or click_association_data.get("advertiser_id")
+            )
+            if not cps_decision_matches_conversion(
+                cps_decision,
+                conversion,
+                publisher_id,
+                decision_advertiser_id,
+            ):
+                raise RuntimeError("CPS 转发决策与当前转化/上下游配对身份不匹配，拒绝发送")
         if cps_decision and cps_decision.decision == "volume_deducted":
             logger.info("CPS 扣量决策命中，禁止向该渠道发送：conversion_id=%s publisher_id=%s", conversion.id, publisher_id)
             return None
