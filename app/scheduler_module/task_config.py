@@ -46,6 +46,7 @@ from typing import Dict, Any
 
 from app.scheduler_module.task_names import (
     CAP_RESERVATION_RECOVERY_TASK_NAME,
+    CPS_CONTROLLED_RETRY_OUTBOX_TASK_NAME,
     OFFER_CACHE_INVALIDATION_TASK_NAME,
     SHORT_LINK_CACHE_INVALIDATION_TASK_NAME,
     THIRD_PARTY_REPORT_OUTBOX_TASK_NAME,
@@ -226,6 +227,17 @@ TASK_CONFIGS: Dict[str, TaskConfig] = {
         "result_getter_function": "get_task_result",
         "cron_expression": "* * * * *",
         "description": "每分钟投递转化事务中创建的第三方上报 Outbox；凭据仅从短链接/斗篷配置解析，不持久化 access token",
+    },
+
+    # ========== CPS 双人审批补发 Outbox ==========
+    CPS_CONTROLLED_RETRY_OUTBOX_TASK_NAME: {
+        "task_name": CPS_CONTROLLED_RETRY_OUTBOX_TASK_NAME,
+        "task_module": "app.scheduler_module.tasks.cps_retry_outbox_task",
+        "task_function": "process_cps_retry_outbox_task",
+        "result_getter_module": "app.scheduler_module.task_result_store",
+        "result_getter_function": "get_task_result",
+        "cron_expression": "*/1 * * * *",
+        "description": "每分钟检查经双人审批的 CPS 补发 Outbox；Worker 默认关闭，unknown/租约过期绝不自动重发",
     },
 
     # ========== TQT API获取数据任务 ==========
