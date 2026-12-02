@@ -59,3 +59,18 @@ def test_target_snapshot_missing_or_invalid_key_fails_closed(monkeypatch):
 def test_target_snapshot_rejects_invalid_method(snapshot_key):
     publisher = SimpleNamespace(postback_url="https://old.example/callback", postback_method="TRACE")
     assert encrypt_target_snapshot(publisher, "a" * 64, "decision-a") is None
+
+def test_key_rotation_keeps_old_snapshot_decryptable(monkeypatch):
+    old_key = base64.urlsafe_b64encode(b"o" * 32).decode("ascii")
+    new_key = base64.urlsafe_b64encode(b"n" * 32).decode("ascii")
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEYS", __import__("json").dumps({"old-v1": old_key}))
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY_VERSION", "old-v1")
+    publisher = SimpleNamespace(postback_url="https://old.example/callback", postback_method="GET")
+    encrypted, old_version = encrypt_target_snapshot(publisher, "a" * 64, "decision-a")
+    assert old_version == "old-v1"
+
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEYS", __import__("json").dumps({"old-v1": old_key, "new-v2": new_key}))
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY_VERSION", "new-v2")
+    assert decrypt_target_snapshot(encrypted, old_version, "decision-a")["url"] == publisher.postback_url
+    _, new_version = encrypt_target_snapshot(publisher, "b" * 64, "decision-b")
+    assert new_version == "new-v2"
