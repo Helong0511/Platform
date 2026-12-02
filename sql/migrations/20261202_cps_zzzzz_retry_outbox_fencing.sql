@@ -76,7 +76,7 @@ DEALLOCATE PREPARE cps_retry_stmt;
 -- 旧版 Worker 若仍有 processing 租约，新增必填 fencing 字段前必须先停车核对。
 -- 迁移不擅自把旧 processing 记录改回 pending，也不猜测其 HTTP 是否已送达。
 SET @legacy_processing_count = (
-    SELECT COUNT(*) FROM cps_forward_retry_outbox WHERE status = 'processing'
+    SELECT COUNT(*) FROM cps_forward_retry_outbox WHERE status = 'processing' AND (lease_owner IS NULL OR fencing_epoch <= 0 OR heartbeat_at IS NULL OR dispatch_deadline_at IS NULL)
 );
 SET @legacy_guard_sql = IF(
     @legacy_processing_count = 0,
