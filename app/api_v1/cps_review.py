@@ -377,6 +377,8 @@ async def approve_cps_retry_attempt(
         and attempt.publisher_config_version == int(snapshot.get("publisher_target_config_version") or 0)
         and attempt.final_amount == decision.final_amount
         and attempt.currency == decision.currency
+        and latest_review is not None
+        and attempt.evidence_reference == latest_review.evidence_reference
     )
     if not cps_retry_approval_allowed(
         attempt.requested_by_user_id,
