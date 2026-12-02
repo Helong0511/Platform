@@ -1,0 +1,129 @@
+"""CPS unknown 投递结果人工核对 API（仅管理员）。"""
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.core.security import require_admin
+from app.models.models import CPSForwardDecision, CPSForwardReviewAudit, User
+
+router = APIRouter(dependencies=[Depends(require_admin)])
+
+
+class CPSReviewRequest(BaseModel):
+    outcome: Literal["confirmed_delivered", "confirmed_not_delivered", "inconclusive"]
+    reason: str = Field(min_length=5, max_length=1000)
+    evidence_reference: Optional[str] = Field(default=None, max_length=500)
+
+
+@router.get("/unknown-decisions")
+async def list_unknown_decisions(
+    page: int = 1,
+    page_size: int = 50,
+    db: AsyncSession = Depends(get_db),
+):
+    """按最近优先列出待人工核对的未知投递结果。"""
+    if page < 1 or page_size < 1 or page_size > 200:
+        raise HTTPException(status_code=422, detail="分页参数无效")
+    base = select(CPSForwardDecision).where(CPSForwardDecision.forward_status == "unknown")
+    total = await db.scalar(select(func.count()).select_from(base.subquery()))
+    rows = (await db.execute(
+        base.order_by(CPSForwardDecision.created_at.desc(), CPSForwardDecision.id.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    )).scalars().all()
+    return {
+        "success": True,
+        "data": [{
+            "id": row.id,
+            "platform": row.platform,
+            "conversion_id": row.conversion_id,
+            "event_name": row.event_name,
+            "advertiser_id": row.advertiser_id,
+            "publisher_id": row.publisher_id,
+            "final_amount": str(row.final_amount),
+            "currency": row.currency,
+            "currency_source": row.currency_source,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        } for row in rows],
+        "total": int(total or 0),
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@router.post("/decisions/{decision_id}/review")
+async def review_unknown_decision(
+    decision_id: int,
+    payload: CPSReviewRequest,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """追加人工核对记录；只有明确确认已送达才将状态转为 sent。
+
+    确认未送达或证据不足时仍保持 unknown，绝不在此接口触发重发。
+    """
+    result = await db.execute(
+        select(CPSForwardDecision)
+        .where(CPSForwardDecision.id == decision_id)
+        .with_for_update()
+    )
+    decision = result.scalar_one_or_none()
+    if decision is None:
+        raise HTTPException(status_code=404, detail="CPS 决策不存在")
+    if decision.forward_status != "unknown":
+        raise HTTPException(status_code=409, detail="该决策已不处于待核对状态")
+
+    audit = CPSForwardReviewAudit(
+        decision_id=decision.id,
+        actor_user_id=current_user.id,
+        outcome=payload.outcome,
+        reason=payload.reason.strip(),
+        evidence_reference=(payload.evidence_reference.strip() or None)
+        if payload.evidence_reference else None,
+    )
+    if payload.outcome == "confirmed_delivered":
+        decision.forward_status = "sent"
+    # confirmed_not_delivered 与 inconclusive 均保持 unknown。
+    # 自动重试队列已被停车；确认未送达后的受控重发需独立审核流程。
+    db.add(audit)
+    await db.commit()
+    await db.refresh(audit)
+    return {
+        "success": True,
+        "data": {
+            "audit_id": audit.id,
+            "decision_id": decision.id,
+            "outcome": audit.outcome,
+            "forward_status": decision.forward_status,
+            "created_at": audit.created_at.isoformat() if audit.created_at else None,
+        },
+    }
+
+
+@router.get("/decisions/{decision_id}/reviews")
+async def list_decision_reviews(
+    decision_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    if await db.get(CPSForwardDecision, decision_id) is None:
+        raise HTTPException(status_code=404, detail="CPS 决策不存在")
+    rows = (await db.execute(
+        select(CPSForwardReviewAudit)
+        .where(CPSForwardReviewAudit.decision_id == decision_id)
+        .order_by(CPSForwardReviewAudit.created_at.desc(), CPSForwardReviewAudit.id.desc())
+        .limit(100)
+    )).scalars().all()
+    return {
+        "success": True,
+        "data": [{
+            "id": row.id,
+            "actor_user_id": row.actor_user_id,
+            "outcome": row.outcome,
+            "reason": row.reason,
+            "evidence_reference": row.evidence_reference,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        } for row in rows],
+    }
