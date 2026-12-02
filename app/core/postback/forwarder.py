@@ -279,6 +279,7 @@ class PostbackForwarder:
                 select(CPSForwardDecision)
                 .where(CPSForwardDecision.id == cps_decision_id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
             cps_decision = decision_result.scalar_one_or_none()
             decision_advertiser_id = (
@@ -311,6 +312,7 @@ class PostbackForwarder:
                     select(CPSForwardRetryAttempt)
                     .where(CPSForwardRetryAttempt.id == cps_retry_attempt_id)
                     .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
                 retry_attempt = attempt_result.scalar_one_or_none()
                 outbox_result = await db.execute(
@@ -322,6 +324,7 @@ class PostbackForwarder:
                         CPSForwardRetryOutbox.lease_expires_at > get_app_now_sql_expression(),
                     )
                     .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
                 retry_outbox = outbox_result.scalar_one_or_none()
                 review_result = await db.execute(
