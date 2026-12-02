@@ -2,7 +2,7 @@ import pytest
 from decimal import Decimal
 from fastapi import HTTPException
 
-from app.api_v1.cps import _ratio
+from app.api_v1.cps import _positive_id, _ratio
 
 
 @pytest.mark.parametrize(
@@ -22,4 +22,19 @@ def test_cps_ratio_accepts_values_with_at_most_six_effective_decimals(value, exp
 def test_cps_ratio_rejects_out_of_range_non_finite_or_overprecision_values(value):
     with pytest.raises(HTTPException) as exc:
         _ratio(value, "扣量比例")
+    assert exc.value.status_code == 422
+
+
+@pytest.mark.parametrize("value, expected", [(1, 1), ("2", 2), ("0003", 3)])
+def test_cps_binding_id_accepts_positive_integer_values(value, expected):
+    assert _positive_id(value, "advertiser_id") == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, True, False, 0, -1, 1.0, 1.5, "1.5", " 1", "1 ", "１２", "", "0"],
+)
+def test_cps_binding_id_rejects_ambiguous_or_non_positive_values(value):
+    with pytest.raises(HTTPException) as exc:
+        _positive_id(value, "advertiser_id")
     assert exc.value.status_code == 422
