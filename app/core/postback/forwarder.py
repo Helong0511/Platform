@@ -235,7 +235,11 @@ class PostbackForwarder:
         # 从缓存中获取渠道信息
         logger.info(f"获取渠道信息：publisher_id={publisher_id}")
         publisher = await CacheManager.get_cached_publisher(publisher_id, db)
-        
+
+        # CPS 必须绕过缓存读取最新目标配置，避免缓存旧值掩盖下游配置轮换。
+        if cps_decision is not None:
+            publisher = await db.get(Publisher, publisher_id, populate_existing=True)
+
         # 检查渠道是否存在且有 postback_url
         if not publisher or not publisher.postback_url:
             logger.warning(f"渠道无 Postback URL：publisher_id={publisher_id}")
