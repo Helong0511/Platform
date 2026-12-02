@@ -289,7 +289,7 @@ class PostbackForwarder:
         logger.info(f"渠道名称: {publisher.publisher_name}")
         logger.info("已加载渠道 Postback URL 配置")
         logger.info(f"postback_method: {publisher.postback_method or 'GET'}")
-        logger.info(f"postback_success_check: {publisher.postback_success_check}")
+        # 成功判定配置可能包含内部规则或敏感匹配值，日志只记录配置已加载，不输出原文。
         
         # ========== 第 2 步：准备数据 ==========
         # 转发前校验 ISO 4217；缺失时按统一规则 USD 兜底，非法历史值 fail-closed。
