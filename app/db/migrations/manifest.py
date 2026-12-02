@@ -319,6 +319,12 @@ MIGRATION_MANIFEST: tuple[Migration, ...] = (
         sha256="3d6781f934e97778227914fc022186d802c4dde9583fff9def568b0fb6e5e0f3",
         depends_on=("20261202_cps_zz_publisher_target_config_version",),
     ),
+    Migration(
+        revision="20261202_cps_zzzz_controlled_retry_approval_outbox",
+        path="sql/migrations/20261202_cps_zzzz_controlled_retry_approval_outbox.sql",
+        sha256="4f759189254fa8296558d7164241e8c5deec3c49e2ab8c558c94decc4592df1f",
+        depends_on=("20261202_cps_zzz_publisher_auth_config_version",),
+    ),
 
 )
 
