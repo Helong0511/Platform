@@ -278,12 +278,14 @@ async def _process_claimed_outbox(
             .with_for_update()
         )
         latest_review = await _latest_review(db, decision_id)
+        if outbox is not None and int(outbox.dispatch_count or 0) != 1:
+            await db.rollback()
+            return "unknown"
         if (
             decision is None
             or attempt is None
             or outbox is None
             or attempt.decision_id != decision_id
-            or int(outbox.dispatch_count or 0) != 1
             or not cps_retry_attempt_matches_decision(attempt, decision, latest_review)
         ):
             await db.rollback()
