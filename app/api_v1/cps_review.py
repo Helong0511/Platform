@@ -572,3 +572,31 @@ async def reject_cps_retry_attempt(
             "outbox_created": False,
         },
     }
+
+
+
+@router.get("/retry-attempts/{attempt_id}/audits")
+async def list_cps_retry_attempt_audits(
+    attempt_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    """读取用户/系统追加式补发审计，不返回目标密文或认证凭据。"""
+    if await db.get(CPSForwardRetryAttempt, attempt_id) is None:
+        raise HTTPException(status_code=404, detail="CPS 补发申请不存在")
+    rows = (await db.execute(
+        select(CPSForwardRetryAudit)
+        .where(CPSForwardRetryAudit.attempt_id == attempt_id)
+        .order_by(CPSForwardRetryAudit.created_at.desc(), CPSForwardRetryAudit.id.desc())
+        .limit(100)
+    )).scalars().all()
+    return {
+        "success": True,
+        "data": [{
+            "id": row.id,
+            "actor_type": row.actor_type,
+            "actor_user_id": row.actor_user_id,
+            "action": row.action,
+            "reason": row.reason,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        } for row in rows],
+    }
