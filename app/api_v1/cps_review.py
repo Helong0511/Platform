@@ -113,10 +113,65 @@ async def review_unknown_decision(
         raise HTTPException(status_code=404, detail="CPS 决策不存在")
     if not payload.reason.strip() or not payload.evidence_reference.strip():
         raise HTTPException(status_code=422, detail="处理理由和证据引用不能为空")
+    processing_outbox_id = await db.scalar(
+        select(CPSForwardRetryOutbox.id)
+        .join(
+            CPSForwardRetryAttempt,
+            CPSForwardRetryAttempt.id == CPSForwardRetryOutbox.attempt_id,
+        )
+        .where(
+            CPSForwardRetryAttempt.decision_id == decision_id,
+            CPSForwardRetryOutbox.status == "processing",
+        )
+        .limit(1)
+    )
+    if processing_outbox_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="该决策的受控补发正在发送中，需等待 Worker 结果或租约到期停车后再核对",
+        )
+
     try:
         next_status = cps_manual_review_next_status(decision.forward_status, payload.outcome)
     except ValueError:
         raise HTTPException(status_code=409, detail="该决策已不处于待核对状态或核对结论无效")
+
+    # 人工核对与待发送 Outbox 串行化：新核对结论会取消尚未发送的旧申请。
+    retry_attempts = (await db.execute(
+        select(CPSForwardRetryAttempt)
+        .where(
+            CPSForwardRetryAttempt.decision_id == decision_id,
+            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved", "unknown")),
+        )
+        .order_by(CPSForwardRetryAttempt.id.asc())
+        .with_for_update()
+    )).scalars().all()
+    for retry_attempt in retry_attempts:
+        retry_outbox = await db.scalar(
+            select(CPSForwardRetryOutbox)
+            .where(CPSForwardRetryOutbox.attempt_id == retry_attempt.id)
+            .with_for_update()
+        )
+        if payload.outcome == "confirmed_delivered":
+            if retry_attempt.status == "unknown":
+                retry_attempt.status = "sent"
+                if retry_outbox is not None:
+                    retry_outbox.status = "sent"
+            else:
+                retry_attempt.status = "rejected"
+                if retry_outbox is not None:
+                    retry_outbox.status = "failed"
+        elif payload.outcome == "confirmed_not_delivered":
+            retry_attempt.status = "failed"
+            if retry_outbox is not None:
+                retry_outbox.status = "failed"
+        else:
+            retry_attempt.status = "unknown"
+            if retry_outbox is not None:
+                retry_outbox.status = "unknown"
+        if retry_outbox is not None:
+            retry_outbox.lease_token = None
+            retry_outbox.lease_expires_at = None
 
     audit = CPSForwardReviewAudit(
         decision_id=decision.id,
@@ -305,7 +360,7 @@ async def request_cps_retry_attempt(
     active_result = await db.execute(
         select(CPSForwardRetryAttempt.id).where(
             CPSForwardRetryAttempt.decision_id == decision_id,
-            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved", "failed", "unknown")),
+            CPSForwardRetryAttempt.status.in_(("awaiting_approval", "approved", "unknown")),
         ).limit(1)
     )
     if active_result.scalar_one_or_none() is not None:
@@ -362,21 +417,23 @@ async def approve_cps_retry_attempt(
     db: AsyncSession = Depends(get_db),
 ):
     """由不同管理员审批；事务内锁定 attempt/decision 并原子写入唯一 Outbox。"""
+    attempt_preview = await db.get(CPSForwardRetryAttempt, attempt_id)
+    if attempt_preview is None:
+        raise HTTPException(status_code=404, detail="CPS 补发申请不存在")
+
+    # 所有 CPS 状态变更统一按 decision -> attempt -> outbox 顺序加锁，避免审批/核对死锁。
+    decision_result = await db.execute(
+        select(CPSForwardDecision)
+        .where(CPSForwardDecision.id == attempt_preview.decision_id)
+        .with_for_update()
+    )
+    decision = decision_result.scalar_one_or_none()
     attempt_result = await db.execute(
         select(CPSForwardRetryAttempt)
         .where(CPSForwardRetryAttempt.id == attempt_id)
         .with_for_update()
     )
     attempt = attempt_result.scalar_one_or_none()
-    if attempt is None:
-        raise HTTPException(status_code=404, detail="CPS 补发申请不存在")
-
-    decision_result = await db.execute(
-        select(CPSForwardDecision)
-        .where(CPSForwardDecision.id == attempt.decision_id)
-        .with_for_update()
-    )
-    decision = decision_result.scalar_one_or_none()
     if decision is None:
         raise HTTPException(status_code=404, detail="原 CPS 决策不存在")
 
