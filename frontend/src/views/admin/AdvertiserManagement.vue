@@ -61,6 +61,8 @@
         <el-table
           v-loading="loading"
           :data="tableData"
+          row-key="id"
+          empty-text="暂无广告主记录"
           stripe
           style="width: 100%; margin-top: 20px;"
         >
@@ -179,7 +181,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useAdvertiserManagementColumnVisibility } from '../../composables/useAdvertiserManagementColumnVisibility'
 import { ElMessage, ElMessageBox, ElDialog, ElCheckboxGroup, ElCheckbox } from 'element-plus'
 import { Plus, Search, Refresh, Edit, Delete, User, Setting } from '@element-plus/icons-vue'
@@ -202,6 +204,7 @@ const pagination = reactive({
 })
 
 const tableData = ref([])
+let loadRequestId = 0
 
 const {
   columnSettingVisible,
@@ -227,6 +230,7 @@ const formRules = {
 
 // 加载数据
 const loadData = async () => {
+  const requestId = ++loadRequestId
   loading.value = true
   try {
     // 限制 page_size 最大值为 100
@@ -238,14 +242,23 @@ const loadData = async () => {
       is_active: filterActive.value !== null ? filterActive.value : undefined
     }
     const response = await getAdvertisers(params)
+    if (requestId !== loadRequestId) return
     // response已经是标准分页格式，直接使用data和total字段
     tableData.value = response.data || []
     pagination.total = response.total || 0
+    // 删除最后一页最后一条后，自动回到仍然存在的最后一页。
+    const lastPage = Math.max(1, Math.ceil(pagination.total / pageSize))
+    if (pagination.page > lastPage) {
+      pagination.page = lastPage
+      await loadData()
+    }
   } catch (error) {
-    logger.error('获取广告主列表失败:', error)
-    ElMessage.error('获取数据失败')
+    if (requestId === loadRequestId) {
+      logger.error('获取广告主列表失败:', error)
+      ElMessage.error('获取数据失败')
+    }
   } finally {
-    loading.value = false
+    if (requestId === loadRequestId) loading.value = false
   }
 }
 
@@ -425,6 +438,10 @@ const handlePageChange = (page) => {
 onMounted(() => {
   loadColumnVisibility()
   loadData()
+})
+
+onBeforeUnmount(() => {
+  loadRequestId += 1
 })
 </script>
 
