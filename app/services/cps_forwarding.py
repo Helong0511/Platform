@@ -51,7 +51,11 @@ def cps_conversion_source_fingerprint(conversion) -> str:
         "platform": getattr(conversion, "platform", None),
         "conversion_id": getattr(conversion, "conversion_id", None),
         "event_name": getattr(conversion, "event_name", None),
-        "event_value": str(getattr(conversion, "event_value", None) or ""),
+        "event_value": (
+            str(getattr(conversion, "event_value"))
+            if getattr(conversion, "event_value", None) is not None
+            else None
+        ),
         "ip": getattr(conversion, "ip", None),
         "click_id": getattr(conversion, "click_id", None),
         "click_time": (
