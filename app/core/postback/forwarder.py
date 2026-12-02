@@ -96,6 +96,18 @@ def _cps_target_fingerprint_matches(decision, publisher) -> bool:
     return bool(expected and actual and expected == actual)
 
 
+def _cps_target_origin(url: str, *, require_https: bool = False) -> tuple[str, str, Optional[int]]:
+    """解析并冻结 CPS 目标 origin；拒绝 URL userinfo、缺失主机和不安全协议。"""
+    parsed = urlsplit(str(url or ""))
+    scheme = parsed.scheme.lower()
+    hostname = (parsed.hostname or "").lower()
+    if scheme not in {"http", "https"} or not hostname or parsed.username or parsed.password:
+        raise ValueError("CPS target URL origin is invalid")
+    if require_https and scheme != "https":
+        raise ValueError("CPS authenticated target must use HTTPS")
+    return scheme, hostname, parsed.port
+
+
 def _redact_cps_target_url_for_log(url: Optional[str]) -> str:
     """CPS 日志保留目标主机/路径和参数名，不保存 URL userinfo 或 query 值。"""
     if not url:
@@ -273,7 +285,7 @@ class PostbackForwarder:
         # CPS 决策按事件和目标 Publisher 绑定；重试/手动补发必须复用已保存快照。
         cps_decision = None
         cps_auth_headers = None
-        cps_auth_expected_origin = None
+        cps_target_expected_origin = None
         if cps_decision_id is not None:
             decision_result = await db.execute(
                 select(CPSForwardDecision)
@@ -431,15 +443,11 @@ class PostbackForwarder:
                     expected_auth_fingerprint = str(target_snapshot.get("auth_credential_fingerprint") or "")
                     if bool(auth_ref) != bool(auth_version):
                         raise ValueError("CPS auth credential reference/version mismatch")
+                    cps_target_expected_origin = _cps_target_origin(
+                        str(target_snapshot.get("url") or ""),
+                        require_https=bool(auth_ref),
+                    )
                     if auth_ref:
-                        frozen_url = urlsplit(str(target_snapshot.get("url") or ""))
-                        if frozen_url.scheme.lower() != "https" or frozen_url.username or frozen_url.password:
-                            raise ValueError("CPS authenticated target must use HTTPS without URL userinfo")
-                        cps_auth_expected_origin = (
-                            frozen_url.scheme.lower(),
-                            (frozen_url.hostname or "").lower(),
-                            frozen_url.port,
-                        )
                         cps_auth_headers = resolve_cps_postback_auth_headers(auth_ref, auth_version)
                         actual_auth_fingerprint = cps_postback_credential_fingerprint(cps_auth_headers)
                         if not expected_auth_fingerprint or actual_auth_fingerprint != expected_auth_fingerprint:
@@ -474,6 +482,24 @@ class PostbackForwarder:
                     publisher_id,
                 )
                 raise RuntimeError("CPS 历史目标配置无法验证，已停车并需人工核对")
+            else:
+                # 旧快照兼容只允许无认证引用的历史目标；禁止静默跳过新配置的认证 Header。
+                legacy_auth_ref = str(getattr(publisher, "postback_auth_credential_ref", None) or "")
+                legacy_auth_version = str(getattr(publisher, "postback_auth_credential_version", None) or "")
+                if legacy_auth_ref or legacy_auth_version:
+                    cps_decision.forward_status = "unknown"
+                    cps_decision.updated_at = get_app_now_naive()
+                    await db.commit()
+                    raise RuntimeError("CPS 历史目标缺少认证密文快照，已停车")
+                try:
+                    cps_target_expected_origin = _cps_target_origin(
+                        str(getattr(publisher, "postback_url", None) or "")
+                    )
+                except ValueError as exc:
+                    cps_decision.forward_status = "unknown"
+                    cps_decision.updated_at = get_app_now_naive()
+                    await db.commit()
+                    raise RuntimeError("CPS 历史目标 origin 无法验证，已停车") from exc
 
         # 检查渠道是否存在且有 postback_url
         if not publisher or not publisher.postback_url:
@@ -597,20 +623,16 @@ class PostbackForwarder:
             await db.refresh(cps_decision)
 
         # 认证 Header 仅允许发送到 HTTPS 原始目标；不跟随重定向，避免跨主机泄漏凭据。
-        if cps_auth_headers:
-            final_target = urlsplit(final_url)
-            final_origin = (
-                final_target.scheme.lower(),
-                (final_target.hostname or "").lower(),
-                final_target.port,
-            )
-            if (
-                final_origin != cps_auth_expected_origin
-                or final_target.scheme.lower() != "https"
-                or final_target.username
-                or final_target.password
-            ):
-                raise RuntimeError("CPS authenticated Postback origin changed after placeholder resolution")
+        if cps_decision is not None:
+            try:
+                final_origin = _cps_target_origin(
+                    final_url,
+                    require_https=bool(cps_auth_headers),
+                )
+            except ValueError as exc:
+                raise RuntimeError("CPS Postback final origin is not safe") from exc
+            if final_origin != cps_target_expected_origin:
+                raise RuntimeError("CPS Postback origin changed after placeholder resolution")
 
         # 发送 HTTP 请求
         success, status_code, response_content = await HttpClient.send_request(
@@ -619,7 +641,7 @@ class PostbackForwarder:
             params=request_params,
             json_data=json_data,
             headers=cps_auth_headers,
-            allow_redirects=not bool(cps_auth_headers),
+            allow_redirects=cps_decision is None,
         )
         
         # 详细日志：请求结果
