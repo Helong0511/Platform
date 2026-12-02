@@ -2,7 +2,7 @@
  * 组合式函数 - 渠道列表数据
  * @file composables/usePublisherList.js
  */
-import { reactive, ref } from 'vue';
+import { onBeforeUnmount, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { getPublishers } from '../api/publisher';
 import { logger } from '../utils/logger';
@@ -24,8 +24,10 @@ export function usePublisherList() {
   });
   // 表格当前页数据
   const tableData = ref([]);
+  let loadRequestId = 0;
 
   const loadData = async () => {
+    const requestId = ++loadRequestId;
     loading.value = true;
     try {
       const params = {
@@ -35,15 +37,28 @@ export function usePublisherList() {
         is_active: filterActive.value !== null ? filterActive.value : undefined,
       };
       const response = await getPublishers(params);
+      if (requestId !== loadRequestId) return;
       tableData.value = response.data || [];
       pagination.total = response.total || 0;
+      // 删除最后一页最后一条后，自动回到仍然存在的最后一页。
+      const lastPage = Math.max(1, Math.ceil(pagination.total / pagination.pageSize));
+      if (pagination.page > lastPage) {
+        pagination.page = lastPage;
+        await loadData();
+      }
     } catch (error) {
-      logger.error('获取渠道列表失败:', error);
-      ElMessage.error('获取数据失败');
+      if (requestId === loadRequestId) {
+        logger.error('获取渠道列表失败:', error);
+        ElMessage.error('获取数据失败');
+      }
     } finally {
-      loading.value = false;
+      if (requestId === loadRequestId) loading.value = false;
     }
   };
+
+  onBeforeUnmount(() => {
+    loadRequestId += 1;
+  });
 
   const handleSearch = () => {
     pagination.page = 1;
