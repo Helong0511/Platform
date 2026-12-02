@@ -66,6 +66,7 @@
             <el-table-column prop="cps_decision" label="CPS 决策" width="110" />
             <el-table-column prop="cps_final_amount" label="下游金额" width="120" />
             <el-table-column prop="currency" label="币种" width="80" />
+            <el-table-column prop="currency_source" label="币种来源" min-width="160" />
           </el-table>
           <div class="pagination">
             <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="logTotal"
