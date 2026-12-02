@@ -557,13 +557,14 @@ function roleSyncFailureFallback() {
  * // 3. 如果已登录，允许访问
  */
 router.beforeEach(async (to, from, next) => {
+  let authStore = null;
   const trackNavigation = to.fullPath !== from.fullPath;
   if (trackNavigation) {
     beginRouteNavigation();
   }
 
   try {
-    const authStore = useAuthStore();
+    authStore = useAuthStore();
 
     // 登录页：已登录用户重定向到默认首页
     if (to.path === '/login' || to.path === '/') {
@@ -715,6 +716,13 @@ router.beforeEach(async (to, from, next) => {
     // logger已在文件顶部导入，直接使用
     logger.error('路由守卫错误:', error);
     endRouteNavigation();
+    // 导航守卫异常时同步清理 Pinia 状态，避免仅清 sessionStorage 后仍被旧登录态重定向。
+    if (authStore) {
+      authStore.userInfo = {};
+      authStore.isAuthenticated = false;
+      authStore.userInfoFetchedAt = 0;
+      authStore.loading = false;
+    }
     clearAuthData();
     if (to.path !== '/login') {
       ElMessage.error('系统错误，请重新登录');
