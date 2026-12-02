@@ -352,6 +352,8 @@ async def request_cps_retry_attempt(
         rule_snapshot = json.loads(decision.rule_snapshot or "{}")
     except (TypeError, ValueError):
         rule_snapshot = {}
+    if not isinstance(rule_snapshot, dict):
+        rule_snapshot = {}
     target_fingerprint = str(rule_snapshot.get("publisher_target_fingerprint") or "")
     publisher_config_version = _positive_publisher_config_version(rule_snapshot)
     if len(target_fingerprint) != 64 or publisher_config_version is None:
@@ -444,6 +446,8 @@ async def approve_cps_retry_attempt(
     try:
         snapshot = json.loads(decision.rule_snapshot or "{}")
     except (TypeError, ValueError):
+        snapshot = {}
+    if not isinstance(snapshot, dict):
         snapshot = {}
     snapshot_matches = (
         decision.decision == "forward"
