@@ -84,6 +84,8 @@ async def review_unknown_decision(
     decision = result.scalar_one_or_none()
     if decision is None:
         raise HTTPException(status_code=404, detail="CPS 决策不存在")
+    if not payload.reason.strip() or not payload.evidence_reference.strip():
+        raise HTTPException(status_code=422, detail="处理理由和证据引用不能为空")
     try:
         next_status = cps_manual_review_next_status(decision.forward_status, payload.outcome)
     except ValueError:

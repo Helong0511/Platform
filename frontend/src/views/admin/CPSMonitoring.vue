@@ -214,6 +214,7 @@ async function loadActiveTab() {
 }
 async function refresh() {
   page.value = 1;
+  unknownPage.value = 1;
   await loadActiveTab();
 }
 function openReview(row) {
@@ -265,6 +266,7 @@ function reset() {
   filters.currency = '';
   dateRange.value = [];
   page.value = 1;
+  unknownPage.value = 1;
   loadActiveTab();
 }
 onMounted(async () => {
