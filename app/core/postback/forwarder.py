@@ -527,8 +527,10 @@ class PostbackForwarder:
             await db.refresh(cps_decision)
 
         # 认证 Header 仅允许发送到 HTTPS 原始目标；不跟随重定向，避免跨主机泄漏凭据。
-        if cps_auth_headers and urlsplit(final_url).scheme.lower() != "https":
-            raise RuntimeError("CPS authenticated Postback target is not HTTPS")
+        if cps_auth_headers:
+            final_target = urlsplit(final_url)
+            if final_target.scheme.lower() != "https" or final_target.username or final_target.password:
+                raise RuntimeError("CPS authenticated Postback target is not safe HTTPS")
 
         # 发送 HTTP 请求
         success, status_code, response_content = await HttpClient.send_request(
