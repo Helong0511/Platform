@@ -48,7 +48,10 @@ from app.scheduler_module.task_queue import (
     get_task_queue,
     QueueShuttingDownError,
 )
-from app.scheduler_module.task_names import THIRD_PARTY_REPORT_OUTBOX_TASK_NAME
+from app.scheduler_module.task_names import (
+    THIRD_PARTY_REPORT_OUTBOX_TASK_NAME,
+    CPS_CONTROLLED_RETRY_OUTBOX_TASK_NAME,
+)
 from app.scheduler_module.process_allocator import (
     should_execute_in_current_process, register_task_process_assignment
 )
@@ -100,6 +103,7 @@ def _task_lock_timeout_seconds(task_name: str) -> int:
         "点击记录队列批量处理",
         "点击记录归档",
         THIRD_PARTY_REPORT_OUTBOX_TASK_NAME,
+        CPS_CONTROLLED_RETRY_OUTBOX_TASK_NAME,
     }:
         return 900
     return DEFAULT_TIMEOUT_SECONDS
