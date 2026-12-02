@@ -58,7 +58,7 @@ def test_rejects_unsafe_header_names_and_duplicate_case_variants(tmp_path, monke
 
 def test_rejects_header_injection_control_characters(tmp_path, monkeypatch):
     path = _write_store(tmp_path, {
-        "ref": {"v1": {"headers": {"X-Api-Key": "secret\\r\\nInjected: yes"}}}
+        "ref": {"v1": {"headers": {"X-Api-Key": "secret\r\nInjected: yes"}}}
     })
     monkeypatch.setenv("CPS_POSTBACK_CREDENTIALS_FILE", str(path))
     with pytest.raises(ValueError):
