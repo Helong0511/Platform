@@ -18,14 +18,17 @@ class _Result:
     def all(self):
         return self.value
 
+    def first(self):
+        return self.value[0] if isinstance(self.value, list) and self.value else self.value
+
 
 class _FakeSession:
     def __init__(self, configs):
-        self.configs = configs
+        self.execute_results = [configs, None]
         self.added = []
 
     async def execute(self, _query):
-        return _Result(self.configs)
+        return _Result(self.execute_results.pop(0))
 
     async def get(self, *_args):
         raise AssertionError("invalid currency must be rejected before target lookup")
