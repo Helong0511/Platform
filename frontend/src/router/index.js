@@ -37,6 +37,7 @@ import {
   resetRouteNavigation
 } from '../composables/useRouteLoading';
 import MainLayout from '../components/Layout/MainLayout.vue';
+import { evaluateRouteAccess } from './routeAccessPolicy';
 
 /**
  * 创建异步组件加载器（支持错误处理和重试）
@@ -442,13 +443,6 @@ const router = createRouter({
   routes
 });
 
-/** 是否允许访问 Offer / 转化总览（与 Sidebar 菜单规则一致） */
-function hasPublisherAccess(authStore) {
-  if (authStore.isAdmin) return true;
-  return authStore.userInfo?.has_publisher === true
-    || authStore.userInfo?.client?.has_publisher === true;
-}
-
 /** 目标路由是否需要已登录用户信息 */
 function routeNeedsUserInfo(to) {
   return !!(
@@ -631,82 +625,36 @@ router.beforeEach(async (to, from, next) => {
       }
     }
 
-    // ====== 管理员权限检查 ======
-    // 检查路由是否需要管理员权限
-    if (to.meta.requiresAdmin) {
-      // 如果未认证，跳转到登录页（上面已经检查过，这里应该不会执行到）
-      if (!authStore.isAuthenticated) {
-        clearAuthData();
-        const shouldShowMessage = to.path !== '/login' &&
-          from.path !== '/login' &&
-          from.path !== '/' &&
-          from.name !== null;
-        if (shouldShowMessage) {
-          ElMessage.warning('请先登录');
-        }
-        return next('/login');
-      }
-
-      // 检查管理员权限
-      if (!authStore.isAdmin) {
-        // 刚从登录页进入（角色切换）时静默重定向，避免「登录成功」后紧跟误报
-        const fromLogin = from.path === '/login' || from.path === '/' || from.name === 'Login';
-        if (!fromLogin) {
-          ElMessage.warning('无权访问该页面，需要管理员权限');
-        }
-        return next(roleGuardFallback(from, authStore));
-      }
-    }
-
-    // ====== 客户专属页面（与侧栏 !isAdmin 一致） ======
-    if (to.meta.requiresClientAccess) {
-      if (!authStore.isAuthenticated) {
-        clearAuthData();
-        ElMessage.warning('请先登录');
-        return next('/login');
-      }
-      if (authStore.isAdmin) {
-        ElMessage.warning('该页面仅供客户访问');
-        return next(roleGuardFallback(from, authStore));
-      }
-    }
-
-    // ====== 渠道关联权限检查（Offer / 转化总览） ======
-    if (to.meta.requiresPublisher) {
-      if (!authStore.isAuthenticated) {
-        clearAuthData();
-        ElMessage.warning('请先登录');
-        return next('/login');
-      }
-      if (!hasPublisherAccess(authStore)) {
-        ElMessage.warning('无权访问该页面');
-        return next(roleGuardFallback(from, authStore));
-      }
-    }
-
-    // ====== 广告数据访问（有关联渠道的客户不可见，与侧栏一致） ======
-    if (to.meta.requiresAdDataAccess) {
-      if (!authStore.isAuthenticated) {
-        clearAuthData();
-        ElMessage.warning('请先登录');
-        return next('/login');
-      }
-      if (!authStore.isAdmin && hasPublisherAccess(authStore)) {
-        ElMessage.warning('无权访问广告数据页面');
-        return next(getDefaultRoute(authStore.userInfo));
-      }
-    }
-
-    // ====== 客户 API 文档（需开启 api_enabled） ======
-    if (to.meta.requiresApiEnabled) {
-      if (!authStore.isAuthenticated) {
-        clearAuthData();
-        ElMessage.warning('请先登录');
-        return next('/login');
-      }
-      if (!authStore.isAdmin && !authStore.userInfo?.api_enabled) {
-        ElMessage.warning('API 对接未开启，请联系管理员');
-        return next(getDefaultRoute(authStore.userInfo));
+    // ====== 统一角色访问策略 ======
+    // 认证与 /users/me 同步已在上方完成；此处只处理角色/功能权限。
+    const accessDecision = evaluateRouteAccess(to.meta, {
+      isAuthenticated: authStore.isAuthenticated,
+      isAdmin: authStore.isAdmin,
+      userInfo: authStore.userInfo,
+    });
+    if (!accessDecision.allowed) {
+      const fromLogin = from.path === '/login' || from.path === '/' || from.name === 'Login';
+      switch (accessDecision.reason) {
+        case 'admin_required':
+          if (!fromLogin) {
+            ElMessage.warning('无权访问该页面，需要管理员权限');
+          }
+          return next(roleGuardFallback(from, authStore));
+        case 'client_only':
+          ElMessage.warning('该页面仅供客户访问');
+          return next(roleGuardFallback(from, authStore));
+        case 'publisher_required':
+          ElMessage.warning('无权访问该页面');
+          return next(roleGuardFallback(from, authStore));
+        case 'ad_data_restricted':
+          ElMessage.warning('无权访问广告数据页面');
+          return next(getDefaultRoute(authStore.userInfo));
+        case 'api_disabled':
+          ElMessage.warning('API 对接未开启，请联系管理员');
+          return next(getDefaultRoute(authStore.userInfo));
+        default:
+          logger.error('未知路由访问策略拒绝原因:', accessDecision.reason);
+          return next(roleSyncFailureFallback());
       }
     }
 
