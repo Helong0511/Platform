@@ -374,6 +374,45 @@ const mockApi = async (page) => {
       return;
     }
 
+    if (normalizedPath === '/api/v1/monitoring/metrics' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        headers,
+        body: JSON.stringify({
+          code: 200,
+          message: 'success',
+          data: {
+            api: {
+              qps: 0,
+              average_duration: 0,
+              error_rate: 0,
+              request_count: 0,
+              percentiles: { p50: 0, p90: 0, p95: 0, p99: 0 }
+            },
+            resources: {
+              cpu: { current: 0, min: 0, max: 0 },
+              memory: { current: 0, min: 0, max: 0 },
+              disk: { current: 0, min: 0, max: 0 },
+              logs: {
+                usage_mb: 0,
+                soft_limit_mb: 2048,
+                hard_limit_mb: 4096,
+                usage_percent_soft: 0,
+                soft_limit_hit: false,
+                hard_limit_hit: false,
+                queue_dropped_delta: 0,
+                queue_usage_ratio: 0
+              }
+            },
+            slow_requests: [],
+            alerts: [],
+            paths: []
+          }
+        })
+      });
+      return;
+    }
+
     if (pathname.endsWith('/dashboard/stats')) {
       await route.fulfill({
         status: 200,
@@ -550,6 +589,15 @@ try {
       { path: '/app/admin/offers', selector: '.header-title', title: 'Offer管理' },
       { path: '/app/admin/caps', selector: '.header-title', title: 'Cap管理' },
       { path: '/app/admin/discounts', selector: '.header-title', title: '扣量管理' },
+      { path: '/app/admin/scheduled-tasks', selector: '.scheduled-task-management-container' },
+      { path: '/app/admin/gam-scheduler', selector: '.gam-scheduler-page' },
+      { path: '/app/admin/audit-logs', selector: '.audit-log-management-container' },
+      { path: '/app/admin/telegram-notification-config', selector: '.telegram-notification-config' },
+      { path: '/app/admin/countries', selector: '.country-management' },
+      { path: '/app/admin/monitoring', selector: '.monitoring-dashboard' },
+      { path: '/app/admin/monitoring/alerts', selector: '.alert-management' },
+      { path: '/app/admin/monitoring/trends', selector: '.trend-analysis' },
+      { path: '/app/admin/optimization', selector: '.performance-optimization' },
     ];
 
     for (const route of adminRoutes) {
@@ -640,11 +688,16 @@ try {
     await page.goto(baseURL + '/app/admin/sessions');
     await page.waitForURL('**/app/admin/conversion-summary', { timeout: 10000 });
     assert.equal(new URL(page.url()).pathname, '/app/admin/conversion-summary');
+
+    // 客户专属子用户管理页应允许客户角色访问。
+    await page.goto(baseURL + '/app/client/user-management');
+    await page.waitForURL('**/app/client/user-management', { timeout: 10000 });
+    await page.locator('.client-user-management-container').waitFor({ timeout: 10000 });
     await context.close();
   }
 
   assert.deepEqual(failures, [], '浏览器页面发生未捕获异常');
-  process.stdout.write('Browser E2E passed: login validation, admin route smoke matrix, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
+  process.stdout.write('Browser E2E passed: login validation, core and system admin route smoke matrices, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
 } finally {
   await browser.close();
 }

@@ -260,14 +260,9 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getMonitoringMetrics, cleanupFileLogsNow } from '@/api/monitoring'
 import { extractErrorMessage, handleApiError, isErrorHandled } from '@/utils/api'
+import { createEmptyMonitoringMetrics, normalizeMonitoringMetrics } from '@/utils/monitoringMetrics'
 
-const metrics = ref({
-  api: {},
-  paths: [],
-  slow_requests: [],
-  resources: {},
-  alerts: []
-})
+const metrics = ref(createEmptyMonitoringMetrics())
 
 let updateInterval = null
 let metricsLoading = false
@@ -304,7 +299,7 @@ const fetchMetrics = async () => {
   if (metricsLoading) return
   metricsLoading = true
   try {
-    metrics.value = await getMonitoringMetrics()
+    metrics.value = normalizeMonitoringMetrics(await getMonitoringMetrics())
   } catch (error) {
     handleApiError(error, '获取监控数据失败', { logContext: '监控仪表盘' })
   } finally {
