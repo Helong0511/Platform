@@ -82,3 +82,53 @@ def test_schema_inspector_redacts_network_endpoint_and_socket_path():
     assert socket["host"] == "unix_socket"
     assert socket["port"] is None
     assert "/run/mysql" not in str(socket)
+
+
+def test_schema_fingerprint_includes_trigger_routine_and_event_metadata():
+    base = {
+        "triggers": [{"TRIGGER_NAME": "orders_audit", "ACTION_STATEMENT_SHA256": "a" * 64}],
+        "routines": [{"ROUTINE_NAME": "reconcile", "ROUTINE_DEFINITION_SHA256": "b" * 64}],
+        "events": [{"EVENT_NAME": "cleanup", "EVENT_DEFINITION_SHA256": "c" * 64}],
+    }
+    changed_trigger = {
+        **base,
+        "triggers": [{"TRIGGER_NAME": "orders_audit", "ACTION_STATEMENT_SHA256": "d" * 64}],
+    }
+    changed_routine = {
+        **base,
+        "routines": [{"ROUTINE_NAME": "reconcile", "ROUTINE_DEFINITION_SHA256": "e" * 64}],
+    }
+    changed_event = {
+        **base,
+        "events": [{"EVENT_NAME": "cleanup", "EVENT_DEFINITION_SHA256": "f" * 64}],
+    }
+
+    original = schema_fingerprint(base)
+    assert schema_fingerprint(changed_trigger) != original
+    assert schema_fingerprint(changed_routine) != original
+    assert schema_fingerprint(changed_event) != original
+
+
+def test_extended_schema_inventory_queries_hash_definitions_without_returning_source():
+    from app.db.migrations.schema_inspector import _QUERIES
+
+    for section, hash_column in (
+        ("triggers", "ACTION_STATEMENT_SHA256"),
+        ("routines", "ROUTINE_DEFINITION_SHA256"),
+        ("events", "EVENT_DEFINITION_SHA256"),
+    ):
+        assert section in _QUERIES
+        assert hash_column in _QUERIES[section]
+        assert "information_schema." in _QUERIES[section]
+
+
+def test_extended_definition_hash_completeness_fails_closed_on_null_hash():
+    from app.db.migrations.schema_inspector import _hashed_definitions_complete
+
+    assert _hashed_definitions_complete([], "definition_hash") is True
+    assert _hashed_definitions_complete(
+        [{"definition_hash": "a" * 64}], "definition_hash"
+    ) is True
+    assert _hashed_definitions_complete(
+        [{"definition_hash": None}], "definition_hash"
+    ) is False

@@ -3008,3 +3008,55 @@ def test_cps_retry_outbox_fencing_migration_is_idempotent_and_enforces_lease_pai
         with connection.cursor() as cursor:
             cursor.execute("DROP TABLE IF EXISTS cps_forward_retry_outbox")
         connection.close()
+
+
+def test_mysql8_schema_inventory_reads_trigger_routine_and_event_hashes():
+    """真实 MySQL 8 验证扩展 information_schema 查询与定义摘要可执行。"""
+    from app.db.migrations.schema_inspector import _QUERIES
+
+    connection = _connect()
+    table = "_schema_inventory_probe"
+    trigger = "_schema_inventory_probe_trg"
+    routine = "_schema_inventory_probe_proc"
+    event = "_schema_inventory_probe_evt"
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(f"DROP EVENT IF EXISTS `{event}`")
+            cursor.execute(f"DROP PROCEDURE IF EXISTS `{routine}`")
+            cursor.execute(f"DROP TRIGGER IF EXISTS `{trigger}`")
+            cursor.execute(f"DROP TABLE IF EXISTS `{table}`")
+            cursor.execute(
+                f"CREATE TABLE `{table}` (id INT NOT NULL) ENGINE=InnoDB"
+            )
+            cursor.execute(
+                f"CREATE TRIGGER `{trigger}` BEFORE INSERT ON `{table}` "
+                "FOR EACH ROW SET NEW.id = NEW.id"
+            )
+            cursor.execute(
+                f"CREATE PROCEDURE `{routine}`() SELECT 1"
+            )
+            cursor.execute(
+                f"CREATE EVENT `{event}` ON SCHEDULE AT "
+                "CURRENT_TIMESTAMP + INTERVAL 1 DAY DISABLE "
+                f"DO INSERT INTO `{table}` (id) VALUES (1)"
+            )
+
+            expected = (
+                ("triggers", "TRIGGER_NAME", trigger, "ACTION_STATEMENT_SHA256"),
+                ("routines", "ROUTINE_NAME", routine, "ROUTINE_DEFINITION_SHA256"),
+                ("events", "EVENT_NAME", event, "EVENT_DEFINITION_SHA256"),
+            )
+            for section, name_column, expected_name, hash_column in expected:
+                cursor.execute(_QUERIES[section])
+                names = [column[0] for column in cursor.description]
+                rows = [dict(zip(names, row)) for row in cursor.fetchall()]
+                match = next(row for row in rows if row[name_column] == expected_name)
+                assert match[hash_column] is not None
+                assert len(match[hash_column]) == 64
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(f"DROP EVENT IF EXISTS `{event}`")
+            cursor.execute(f"DROP PROCEDURE IF EXISTS `{routine}`")
+            cursor.execute(f"DROP TRIGGER IF EXISTS `{trigger}`")
+            cursor.execute(f"DROP TABLE IF EXISTS `{table}`")
+        connection.close()

@@ -1405,7 +1405,12 @@ async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
             "constraints",
             "checks",
             "views",
+            "triggers",
+            "routines",
+            "events",
         ]
+        assert first["extended_object_visibility_verified"] is False
+        assert first["extended_definition_hashes_complete"] is True
         assert first["schema_fingerprint_sha256"] == second["schema_fingerprint_sha256"]
         assert first["table_count"] == 2
         assert first["endpoint"]["host"] == "redacted"

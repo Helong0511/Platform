@@ -69,6 +69,31 @@ _QUERIES = {
         WHERE TABLE_SCHEMA = DATABASE()
         ORDER BY TABLE_NAME
     """,
+    "triggers": """
+        SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE, ACTION_TIMING,
+               EVENT_MANIPULATION, ACTION_ORDER, SQL_MODE,
+               SHA2(ACTION_STATEMENT, 256) AS ACTION_STATEMENT_SHA256
+        FROM information_schema.TRIGGERS
+        WHERE TRIGGER_SCHEMA = DATABASE()
+        ORDER BY EVENT_OBJECT_TABLE, TRIGGER_NAME
+    """,
+    "routines": """
+        SELECT ROUTINE_NAME, ROUTINE_TYPE, DATA_TYPE, SQL_DATA_ACCESS,
+               IS_DETERMINISTIC, SECURITY_TYPE, SQL_MODE,
+               SHA2(ROUTINE_DEFINITION, 256) AS ROUTINE_DEFINITION_SHA256
+        FROM information_schema.ROUTINES
+        WHERE ROUTINE_SCHEMA = DATABASE()
+        ORDER BY ROUTINE_TYPE, ROUTINE_NAME
+    """,
+    "events": """
+        SELECT EVENT_NAME, DEFINER, TIME_ZONE, EVENT_TYPE, EXECUTE_AT,
+               INTERVAL_VALUE, INTERVAL_FIELD, STARTS, ENDS,
+               STATUS, ON_COMPLETION, SQL_MODE,
+               SHA2(EVENT_DEFINITION, 256) AS EVENT_DEFINITION_SHA256
+        FROM information_schema.EVENTS
+        WHERE EVENT_SCHEMA = DATABASE()
+        ORDER BY EVENT_NAME
+    """,
 }
 
 
@@ -92,6 +117,14 @@ def _view_definitions_complete(
     return len(view_rows) == expected_view_count and all(
         row.get("VIEW_DEFINITION_SHA256") is not None for row in view_rows
     )
+
+
+def _hashed_definitions_complete(
+    rows: list[dict[str, Any]],
+    hash_field: str,
+) -> bool:
+    """拒绝把可见但无定义摘要的触发器/例程/事件当作完整指纹。"""
+    return all(row.get(hash_field) is not None for row in rows)
 
 
 def _redacted_endpoint(url) -> dict[str, Any]:
@@ -204,6 +237,14 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                 view_definitions_complete = _view_definitions_complete(
                     table_rows, inventory["views"]
                 )
+                extended_definition_hashes_complete = all(
+                    _hashed_definitions_complete(inventory[section], hash_field)
+                    for section, hash_field in (
+                        ("triggers", "ACTION_STATEMENT_SHA256"),
+                        ("routines", "ROUTINE_DEFINITION_SHA256"),
+                        ("events", "EVENT_DEFINITION_SHA256"),
+                    )
+                )
                 return {
                     "database": identity["database_name"],
                     "server_version": identity["server_version"],
@@ -240,7 +281,14 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                         "constraints",
                         "checks",
                         "views",
+                        "triggers",
+                        "routines",
+                        "events",
                     ],
+                    # information_schema 会按账号权限过滤对象；当前 inspect
+                    # 尚未证明触发器/例程/事件的元数据可见性完整，因此绝不授权 adoption。
+                    "extended_object_visibility_verified": False,
+                    "extended_definition_hashes_complete": extended_definition_hashes_complete,
                     "physical_schema_match_verified": False,
                     "baseline_adoption_eligible": False,
                     "metadata": {
@@ -257,16 +305,24 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                         "constraints": inventory["constraints"],
                         "checks": inventory["checks"],
                         "views": inventory["views"],
+                        "triggers": inventory["triggers"],
+                        "routines": inventory["routines"],
+                        "events": inventory["events"],
                     },
                     "warnings": [
                         "TABLE_ROWS 是 InnoDB 估算值，不是精确业务记录数。",
                         "指纹覆盖列默认值等完整元数据；输出中不显示列默认值。",
                         "指纹覆盖表/列/索引/约束/CHECK/视图定义摘要，不代表 migration 历史已验证。",
-                        "触发器、存储过程、函数和事件定义不在当前指纹范围内；不得将该指纹单独用于旧库 baseline adoption。",
+                        "触发器、存储过程/函数和事件的定义摘要已纳入指纹；但 information_schema 可按账号权限过滤对象，当前未证明这些对象元数据可见性完整，仍不得用于 baseline adoption。",
                         *(
                             []
                             if view_definitions_complete
                             else ["视图数量或定义摘要不完整；指纹不完整，必须使用具备 SHOW VIEW 权限的只读诊断账号复查。"]
+                        ),
+                        *(
+                            []
+                            if extended_definition_hashes_complete
+                            else ["触发器/例程/事件存在 NULL 定义摘要；扩展对象指纹不完整，必须使用具备相应元数据权限的只读诊断账号复查。"]
                         ),
                     ],
                 }

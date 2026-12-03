@@ -234,3 +234,12 @@ PR #338 只修订执行手册，不是生产凭据变更。JWT RSA/TLS/GAM 新�
 - PR #350 合并后 main push Full Audit run `47057209120` 与 Emergency Security run `47057209159` 正在运行，最终结论待完成。
 
 **生产上线状态未变：**生产 SSH 升级、旧库 baseline adoption、凭据实际轮换/撤销、main Ruleset、备份恢复、CPS 财务对账、Scheduler fencing 和生产健康检查仍未完成。
+
+## 15. 2026-12-03 旧库 Schema Inventory 扩展（PR #358，待合并）
+
+- PR #358 将触发器、存储过程/函数、事件的定义 SHA-256 摘要加入只读 inventory 指纹；不会把可执行 SQL 定义明文输出。
+- 对可见对象存在 NULL 定义摘要时，结果明确标记扩展定义摘要不完整。
+- MySQL information_schema 会按当前账号权限过滤对象；当前实现明确返回 extended_object_visibility_verified=false。即使查询成功，也不能证明不存在被权限隐藏的对象。
+- physical_schema_match_verified=false 与 baseline_adoption_eligible=false 保持不变；此项改动不实现、不授权 baseline adoption。
+- PR 增加 MySQL 8.0 隔离集成测试，创建临时 trigger / procedure / event 并验证对应元数据查询和定义摘要。测试仅在 CI 明确启用的 loopback platform_ci 数据库执行，清理测试对象。
+- PR #358 的 Full Audit / Emergency Security 仍以最新 head 的工作流最终 completed/success 为准；未通过前不得合并。
