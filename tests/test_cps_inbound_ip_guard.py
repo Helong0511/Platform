@@ -96,3 +96,4 @@ async def test_cps_advertiser_allowed_ip_passes_without_audit():
     ) is True
     assert db.added == []
     assert db.commits == 0
+    assert all(query._for_update_arg is not None for query in db.queries)
