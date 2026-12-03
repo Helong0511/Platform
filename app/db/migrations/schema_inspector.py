@@ -180,10 +180,6 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                         row["VIEW_DEFINITION_SHA256"] is not None
                         for row in inventory["views"]
                     ),
-                    "endpoint": {
-                        "host": url.host or "unix_socket",
-                        "port": url.port,
-                    },
                     "table_count": sum(
                         1 for row in table_rows if row["TABLE_TYPE"] == "BASE TABLE"
                     ),
