@@ -32,15 +32,17 @@ const mockApi = async (page) => {
         return;
       }
 
-      const isClient = username === 'e2e_client';
+      const isClient = username === 'e2e_client' || username === 'e2e_api_client';
+      const isApiClient = username === 'e2e_api_client';
       currentUser = isClient
         ? {
-            id: 202,
+            id: isApiClient ? 203 : 202,
             username,
-            full_name: 'E2E 客户',
+            full_name: isApiClient ? 'E2E API 客户' : 'E2E 客户',
             role: 'client',
-            has_publisher: true,
-            client: { has_publisher: true }
+            has_publisher: !isApiClient,
+            api_enabled: isApiClient,
+            client: { has_publisher: !isApiClient }
           }
         : {
             id: 101,
@@ -693,6 +695,21 @@ try {
     await page.goto(baseURL + '/app/client/user-management');
     await page.waitForURL('**/app/client/user-management', { timeout: 10000 });
     await page.locator('.client-user-management-container').waitFor({ timeout: 10000 });
+
+    // 未开启 API 的客户不能访问 API 文档。
+    await page.goto(baseURL + '/app/api-documentation');
+    await page.waitForURL('**/app/admin/conversion-summary', { timeout: 10000 });
+    await context.close();
+  }
+
+  // 已开启 API 的客户可以直接访问 API 对接文档。
+  {
+    const { context, page } = await newPage({ width: 1365, height: 900 });
+    await loginAs(page, 'e2e_api_client');
+    await page.waitForURL('**/app/dashboard', { timeout: 15000 });
+    await page.goto(baseURL + '/app/api-documentation');
+    await page.waitForURL('**/app/api-documentation', { timeout: 10000 });
+    await page.locator('.api-documentation-container').waitFor({ timeout: 10000 });
     await context.close();
   }
 
