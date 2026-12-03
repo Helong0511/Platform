@@ -577,6 +577,15 @@ try {
     await context.close();
   }
 
+  // 未登录访问站点根路径应进入登录页。
+  {
+    const { context, page } = await newPage({ width: 1365, height: 900 });
+    await page.goto(baseURL + '/');
+    await page.waitForURL('**/login', { timeout: 10000 });
+    assert.equal(new URL(page.url()).pathname, '/login');
+    await context.close();
+  }
+
   // 管理端页面矩阵：验证多个独立管理页的深链接、角色守卫和首屏组件可挂载。
   {
     const { context, page } = await newPage({ width: 1365, height: 900 });
@@ -624,7 +633,6 @@ try {
     }
 
     const redirectRoutes = [
-      { path: '/', expected: '/login' },
       { path: '/app', expected: '/app/dashboard' },
       { path: '/app/admin/conversion-log', expected: '/app/admin/postback' },
       { path: '/app/ad-data', expected: '/app/ad-data/detail-report' },
