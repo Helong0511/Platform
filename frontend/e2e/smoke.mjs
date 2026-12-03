@@ -624,6 +624,8 @@ try {
     }
 
     const redirectRoutes = [
+      { path: '/', expected: '/login' },
+      { path: '/app', expected: '/app/dashboard' },
       { path: '/app/admin/conversion-log', expected: '/app/admin/postback' },
       { path: '/app/ad-data', expected: '/app/ad-data/detail-report' },
       { path: '/app/ad-data/daily-report/ad-unit-country', expected: '/app/ad-data/detail-report' },
