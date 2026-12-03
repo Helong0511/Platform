@@ -72,3 +72,9 @@ export function rejectCpsRetryAttempt(attemptId, data) {
 export function getCpsRetryAttemptAudits(attemptId) {
   return request({ url: '/api/v1/cps/retry-attempts/' + attemptId + '/audits', method: 'get' });
 }
+
+
+/** 查询指定上游最近的 CPS 入站 IP 白名单拒绝记录。 */
+export function getCpsAdvertiserInboundIpDenials(advertiserId, params = {}) {
+  return request({ url: `/api/v1/cps/advertisers/${advertiserId}/inbound-ip-denials`, method: 'get', params });
+}
