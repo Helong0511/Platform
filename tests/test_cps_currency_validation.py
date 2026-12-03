@@ -1,0 +1,81 @@
+"""CPS financial decisions must reject invalid ISO 4217 settlement currencies."""
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from app.services.cps_forwarding import enqueue_cps_forward_targets
+from app.core.third_party_currency import resolve_currency
+
+
+class _Result:
+    def __init__(self, value):
+        self.value = value
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self.value
+
+    def first(self):
+        return self.value[0] if isinstance(self.value, list) and self.value else self.value
+
+
+class _FakeSession:
+    def __init__(self, configs):
+        self.execute_results = [configs, None]
+        self.added = []
+
+    async def execute(self, _query):
+        return _Result(self.execute_results.pop(0))
+
+    async def get(self, *_args):
+        raise AssertionError("invalid currency must be rejected before target lookup")
+
+    def add(self, value):
+        self.added.append(value)
+
+
+@pytest.mark.parametrize("currency", ["ZZZ", "XXX", "XTS", "XAU", "BOV", "CLF", "HRK", "VEF"])
+@pytest.mark.asyncio
+async def test_cps_rejects_invalid_or_non_settlement_currency_before_creating_decision(currency):
+    config = SimpleNamespace(
+        id=1,
+        advertiser_id=9,
+        publisher_id=11,
+        is_active=True,
+        enable_volume_deduction=False,
+        volume_deduction_ratio=Decimal("0"),
+        volume_deduction_strategy="deterministic_hash",
+        enable_amount_deduction=True,
+        amount_deduction_ratio=Decimal("0.10"),
+    )
+    conversion = SimpleNamespace(
+        id=500,
+        platform="network-a",
+        conversion_id="conv-500",
+        event_name="purchase",
+        advertiser_id=9,
+        payout=Decimal("20.00"),
+        currency=currency,
+        currency_source="upstream_payload",
+    )
+    db = _FakeSession([config])
+
+    with pytest.raises(ValueError, match="ISO 4217"):
+        await enqueue_cps_forward_targets(db, conversion, {"advertiser_id": 9})
+
+    assert db.added == []
+
+
+def test_cps_missing_currency_uses_attributed_usd_fallback():
+    assert resolve_currency(None) == ("USD", "system_fallback_usd")
+    assert resolve_currency("  ") == ("USD", "system_fallback_usd")
+
+
+def test_cps_valid_currency_is_normalized_and_source_is_preserved():
+    assert resolve_currency(" cny ", source="upstream_payload") == (
+        "CNY",
+        "upstream_payload",
+    )
