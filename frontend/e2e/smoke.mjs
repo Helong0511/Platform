@@ -649,6 +649,11 @@ try {
     await page.goto(baseURL + '/app/admin/sessions');
     await page.waitForURL('**/app/admin/conversion-summary', { timeout: 10000 });
     assert.equal(new URL(page.url()).pathname, '/app/admin/conversion-summary');
+
+    // 客户专属子用户管理页应允许客户角色访问。
+    await page.goto(baseURL + '/app/client/user-management');
+    await page.waitForURL('**/app/client/user-management', { timeout: 10000 });
+    await page.locator('.client-user-management-container').waitFor({ timeout: 10000 });
     await context.close();
   }
 
