@@ -600,6 +600,15 @@ try {
       { path: '/app/admin/monitoring/alerts', selector: '.alert-management' },
       { path: '/app/admin/monitoring/trends', selector: '.trend-analysis' },
       { path: '/app/admin/optimization', selector: '.performance-optimization' },
+      { path: '/app/admin/postback-ip-whitelist', selector: '.ip-whitelist-container' },
+      { path: '/app/admin/short-links', selector: '.short-link-management' },
+      { path: '/app/admin/conversion-deductions', selector: '.conversion-deduction-management' },
+      { path: '/app/admin/affiliate-test', selector: '.affiliate-test' },
+      { path: '/app/admin/click-log', selector: '.click-log' },
+      { path: '/app/admin/sessions', selector: '.session-management-container' },
+      { path: '/app/admin/cache', selector: '.cache-management' },
+      { path: '/app/admin/cloak-management', selector: '.cloak-management' },
+      { path: '/app/admin/sensitive-path-probes', selector: '.page' },
     ];
 
     for (const route of adminRoutes) {
@@ -732,7 +741,7 @@ try {
   }
 
   assert.deepEqual(failures, [], '浏览器页面发生未捕获异常');
-  process.stdout.write('Browser E2E passed: login validation, core/system admin and ad-data route smoke matrices, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
+  process.stdout.write('Browser E2E passed: login validation, core/system/admin-operations and ad-data route smoke matrices, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
 } finally {
   await browser.close();
 }
