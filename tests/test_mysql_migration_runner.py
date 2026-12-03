@@ -24,6 +24,7 @@ from app.db.migrations.runner import (
     apply_migrations,
     read_migration_status,
 )
+from app.db.migrations.schema_inspector import inspect_mysql_schema
 
 
 HOST = os.getenv("MYSQL_INTEGRATION_HOST")
@@ -1282,4 +1283,75 @@ async def test_runner_applies_bounded_lock_waits_on_real_mysql_session(tmp_path:
     finally:
         if connection is not None:
             connection.close()
+        _drop_database(database)
+
+
+
+@pytest.mark.asyncio
+async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
+    """真实 MySQL 验证只读诊断可见结构元数据且不改动业务数据或 ledger。"""
+    database = _create_database()
+    try:
+        with _root_connect(database) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "CREATE TABLE inspect_parent ("
+                    "id BIGINT NOT NULL PRIMARY KEY, "
+                    "code VARCHAR(32) NOT NULL DEFAULT 'safe-default', "
+                    "CONSTRAINT chk_inspect_parent_id CHECK (id > 0)"
+                    ") ENGINE=InnoDB"
+                )
+                cursor.execute(
+                    "CREATE TABLE inspect_child ("
+                    "id BIGINT NOT NULL PRIMARY KEY, "
+                    "parent_id BIGINT NOT NULL, "
+                    "KEY ix_inspect_parent_id (parent_id), "
+                    "CONSTRAINT fk_inspect_parent FOREIGN KEY (parent_id) "
+                    "REFERENCES inspect_parent(id)"
+                    ") ENGINE=InnoDB"
+                )
+                cursor.execute(
+                    "INSERT INTO inspect_parent (id, code) VALUES (1, 'kept')"
+                )
+                cursor.execute(
+                    "INSERT INTO inspect_child (id, parent_id) VALUES (2, 1)"
+                )
+
+        app_url = _application_database_url(database)
+        first = await inspect_mysql_schema(app_url)
+        second = await inspect_mysql_schema(app_url)
+
+        assert first["database"] == database
+        assert first["ledger_present"] is False
+        assert first["ledger_rows"] == 0
+        assert first["schema_fingerprint_sha256"] == second["schema_fingerprint_sha256"]
+        assert first["table_count"] == 2
+        assert any(
+            row["COLUMN_NAME"] == "code"
+            for row in first["metadata"]["columns"]
+            if row["TABLE_NAME"] == "inspect_parent"
+        )
+        assert any(
+            row["CONSTRAINT_TYPE"] == "FOREIGN KEY"
+            and row["CONSTRAINT_NAME"] == "fk_inspect_parent"
+            for row in first["metadata"]["constraints"]
+        )
+        assert all(
+            "COLUMN_DEFAULT" not in row for row in first["metadata"]["columns"]
+        )
+
+        with _root_connect(database) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT id, code FROM inspect_parent")
+                assert cursor.fetchall() == ((1, "kept"),)
+                cursor.execute("SELECT id, parent_id FROM inspect_child")
+                assert cursor.fetchall() == ((2, 1),)
+                cursor.execute(
+                    "SELECT COUNT(*) FROM information_schema.TABLES "
+                    "WHERE TABLE_SCHEMA = %s "
+                    "AND TABLE_NAME = 'platform_schema_migrations'",
+                    (database,),
+                )
+                assert cursor.fetchone()[0] == 0
+    finally:
         _drop_database(database)
