@@ -34,7 +34,7 @@ export function evaluateRouteAccess(meta = {}, auth = {}) {
     return { allowed: false, reason: 'ad_data_restricted' };
   }
 
-  if (meta.requiresApiEnabled && !isAdmin && userInfo.api_enabled !== true) {
+  if (meta.requiresApiEnabled && !isAdmin && !userInfo.api_enabled) {
     return { allowed: false, reason: 'api_disabled' };
   }
 
