@@ -1,7 +1,11 @@
 import pytest
 
 from app.db.migrations.runner import MigrationRunnerError
-from app.db.migrations.schema_inspector import inspect_mysql_schema, schema_fingerprint
+from app.db.migrations.schema_inspector import (
+    _view_definitions_complete,
+    inspect_mysql_schema,
+    schema_fingerprint,
+)
 
 
 def test_schema_fingerprint_is_stable_across_mapping_key_order():
@@ -42,3 +46,21 @@ def test_schema_fingerprint_includes_default_value():
 async def test_schema_inspector_rejects_non_mysql_dsn_without_connecting():
     with pytest.raises(MigrationRunnerError):
         await inspect_mysql_schema("postgresql://user:password@localhost/example")
+
+
+def test_view_inventory_is_incomplete_when_visible_view_definition_is_missing():
+    tables = [{"TABLE_NAME": "report_view", "TABLE_TYPE": "VIEW"}]
+    assert _view_definitions_complete(tables, []) is False
+    assert _view_definitions_complete(
+        tables, [{"TABLE_NAME": "report_view", "VIEW_DEFINITION_SHA256": None}]
+    ) is False
+
+
+def test_view_inventory_is_complete_only_when_every_visible_view_has_a_hash():
+    tables = [
+        {"TABLE_NAME": "report_view", "TABLE_TYPE": "VIEW"},
+        {"TABLE_NAME": "orders", "TABLE_TYPE": "BASE TABLE"},
+    ]
+    views = [{"TABLE_NAME": "report_view", "VIEW_DEFINITION_SHA256": "a" * 64}]
+    assert _view_definitions_complete(tables, views) is True
+    assert _view_definitions_complete([], []) is True

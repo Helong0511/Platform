@@ -81,6 +81,19 @@ def _json_value(value: Any) -> Any:
     return str(value)
 
 
+def _view_definitions_complete(
+    table_rows: list[dict[str, Any]],
+    view_rows: list[dict[str, Any]],
+) -> bool:
+    """确保 TABLES 中可见的每个视图都有对应且非空的定义摘要。"""
+    expected_view_count = sum(
+        1 for row in table_rows if row.get("TABLE_TYPE") == "VIEW"
+    )
+    return len(view_rows) == expected_view_count and all(
+        row.get("VIEW_DEFINITION_SHA256") is not None for row in view_rows
+    )
+
+
 def schema_fingerprint(inventory: dict[str, list[dict[str, Any]]]) -> str:
     """对完整元数据计算稳定 SHA-256；不输出列默认值等潜在敏感内容。"""
     volatile_table_fields = {"TABLE_ROWS", "DATA_LENGTH", "INDEX_LENGTH"}
@@ -166,6 +179,9 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                     ledger_audit = audit_ledger_rows([], ledger_present=False)
                 fingerprint = schema_fingerprint(inventory)
                 table_rows = inventory["tables"]
+                view_definitions_complete = _view_definitions_complete(
+                    table_rows, inventory["views"]
+                )
                 return {
                     "database": identity["database_name"],
                     "server_version": identity["server_version"],
@@ -176,10 +192,7 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                         "host": url.host or "unix_socket",
                         "port": url.port,
                     },
-                    "view_definitions_complete": all(
-                        row["VIEW_DEFINITION_SHA256"] is not None
-                        for row in inventory["views"]
-                    ),
+                    "view_definitions_complete": view_definitions_complete,
                     "table_count": sum(
                         1 for row in table_rows if row["TABLE_TYPE"] == "BASE TABLE"
                     ),
@@ -233,11 +246,8 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                         "触发器、存储过程、函数和事件定义不在当前指纹范围内；不得将该指纹单独用于旧库 baseline adoption。",
                         *(
                             []
-                            if all(
-                                row["VIEW_DEFINITION_SHA256"] is not None
-                                for row in inventory["views"]
-                            )
-                            else ["至少一个视图定义不可见；指纹不完整，必须使用具备 SHOW VIEW 权限的只读诊断账号复查。"]
+                            if view_definitions_complete
+                            else ["视图数量或定义摘要不完整；指纹不完整，必须使用具备 SHOW VIEW 权限的只读诊断账号复查。"]
                         ),
                     ],
                 }
