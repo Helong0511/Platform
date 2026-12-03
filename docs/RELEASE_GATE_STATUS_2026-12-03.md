@@ -258,3 +258,20 @@ PR #338 只修订执行手册，不是生产凭据变更。JWT RSA/TLS/GAM 新�
 - 生产 SSH 部署、生产等价备份恢复演练、迁移锁/磁盘/耗时评估、systemd/Nginx/健康检查和回滚尚无可核验证据。
 
 **结论：main 代码基线与合并后 CI 已通过；生产上线仍未获准。未完成上述门禁前不得将系统标记为已上线。**
+
+## 17. 2026-12-03 后续核验补记（PR #360 与合并后 main CI）
+
+- PR #360 已 squash 合并，合并提交：`6ea5543d72ab8babb7362797a396e8e55287da4f`。
+- PR #360 对 MySQL `CURRENT_USER()` 账号标识仅保留用户名并隐藏 host 部分；缺失/异常标识按 unknown/redacted 处理。新增 IP、域名、缺少分隔符及空值单元测试。
+- PR #360 的 PR-head Full Audit run `47080936077` 全部 6 项成功；Emergency Security run `47080936075` 两项成功。
+- 合并后 main push：Full Audit run `47082153042` 与 Emergency Security run `47082153099` 均已 completed/success。Full Audit 的 backend、frontend、Python 3.10/3.11/3.13 Telegram 依赖兼容性、Python 3.13 密码哈希兼容性全部成功；Emergency Security 的后端安全配置测试和前端 lint/build 全部成功。
+- 已按合并 SHA 查询 check-runs，所有检查均指向 `6ea5543d72ab8babb7362797a396e8e55287da4f`，并完成成功；当前 main HEAD 也核实为该 SHA。
+- 再次读取 main Branch API：`protected=false`、`protection.enabled=false`、required status checks enforcement 为 `off`。Issue #226 仍需仓库管理员启用服务端 Ruleset，当前连接无管理权限。
+
+### 17.1 本轮修复边界
+
+本轮仅修复 Schema Inspector 诊断输出中的数据库账号 host 隐私暴露；没有执行生产数据库访问、迁移、凭据轮换或部署。Schema Inventory 的 metadata visibility 仍未被证明完整，`physical_schema_match_verified=false` 与 `baseline_adoption_eligible=false` 不变；Issue #332 受控 baseline adoption 仍未实现。
+
+### 17.2 发布结论
+
+**当前 main 代码与合并后 Full Audit / Emergency Security CI 已通过；生产上线仍未完成。** P0 凭据轮换/撤销与历史处置、main Ruleset、旧库 baseline adoption、生产备份恢复与迁移演练、CPS 真实下游财务对账、Scheduler fencing、全站前端逐角色验收及生产部署健康检查仍需取得可核验证据。
