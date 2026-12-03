@@ -632,6 +632,13 @@ try {
       assert.equal(new URL(page.url()).pathname, route.path, `管理页面深链接错误：${route.path}`);
     }
 
+    // 404 页面返回链接必须指向真实 Dashboard 路由。
+    await page.goto(baseURL + '/__e2e_not_found__');
+    await page.locator('.not-found-container h1').filter({ hasText: '404 - 页面未找到' }).waitFor({ timeout: 10000 });
+    assert.equal(await page.locator('.back-link').getAttribute('href'), '/app/dashboard');
+    await page.locator('.back-link').click();
+    await page.waitForURL('**/app/dashboard', { timeout: 10000 });
+
     const redirectRoutes = [
       { path: '/app', expected: '/app/dashboard' },
       { path: '/app/admin/conversion-log', expected: '/app/admin/postback' },
