@@ -78,6 +78,7 @@ async def _recover_expired_processing(db) -> tuple[int, int]:
                 func.length(CPSForwardRetryOutbox.lease_token) != 32,
                 CPSForwardRetryOutbox.lease_owner.is_(None),
                 CPSForwardRetryOutbox.fencing_epoch <= 0,
+                CPSForwardRetryOutbox.heartbeat_at.is_(None),
                 CPSForwardRetryOutbox.lease_expires_at.is_(None),
                 CPSForwardRetryOutbox.lease_expires_at <= get_app_now_sql_expression(),
                 CPSForwardRetryOutbox.dispatch_deadline_at.is_(None),

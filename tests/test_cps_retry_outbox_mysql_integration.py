@@ -394,3 +394,53 @@ async def test_mysql_expired_lease_rejects_late_worker_and_parks_unknown(monkeyp
         if engine is not None:
             await engine.dispose()
         _drop_database(database)
+
+
+@pytest.mark.asyncio
+async def test_mysql_processing_lease_with_missing_heartbeat_is_recovered(monkeypatch):
+    """心跳字段意外缺失时，即使租约时间尚未到期，也必须 fail-closed 停车。"""
+    database = _create_database()
+    engine = None
+    try:
+        user = quote_plus(MYSQL_USER)
+        password = quote_plus(MYSQL_PASSWORD)
+        engine = create_async_engine(
+            f"mysql+aiomysql://{user}:{password}@{MYSQL_HOST}:{MYSQL_PORT}/{database}"
+            "?charset=utf8mb4&isolation_level=REPEATABLE_READ",
+            pool_size=4,
+            max_overflow=0,
+            pool_pre_ping=True,
+        )
+        _create_minimal_schema(database)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(retry_worker, "AsyncSessionLocal", factory)
+        outbox_id, attempt_id, decision_id = await _insert_approved_outbox(factory)
+        claim = await retry_worker._claim_next_outbox()
+        assert claim is not None
+        assert claim[:3] == (outbox_id, attempt_id, decision_id)
+
+        async with factory() as db:
+            await db.execute(text(
+                "UPDATE cps_forward_retry_outbox SET heartbeat_at = NULL WHERE id = :id"
+            ), {"id": outbox_id})
+            await db.commit()
+
+        async with factory() as db:
+            sent_count, unknown_count = await retry_worker._recover_expired_processing(db)
+            await db.commit()
+            assert (sent_count, unknown_count) == (0, 1)
+
+        async with factory() as db:
+            outbox = await db.get(CPSForwardRetryOutbox, outbox_id)
+            attempt = await db.get(CPSForwardRetryAttempt, attempt_id)
+            decision = await db.get(CPSForwardDecision, decision_id)
+            assert outbox.status == "unknown"
+            assert outbox.dispatch_count == 1
+            assert outbox.lease_token is None
+            assert outbox.heartbeat_at is None
+            assert attempt.status == "unknown"
+            assert decision.forward_status == "unknown"
+    finally:
+        if engine is not None:
+            await engine.dispose()
+        _drop_database(database)
