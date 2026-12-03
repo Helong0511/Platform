@@ -175,3 +175,28 @@ PR #338 正在审查 SSH-only 生产凭据轮换手册，重点修正 systemd En
 ### 11.4 上线结论
 
 **状态：main 代码持续修复且合并后 CI 全绿；生产上线仍未完成。** 尚缺生产凭据轮换/撤销与历史处置、main Ruleset 服务端强制保护、生产 SSH 迁移与备份恢复演练、旧库 baseline adoption、真实上下游财务对账、Scheduler fencing、全站逐角色验收及生产部署验证。
+
+
+## 12. 2026-12-03 凭据手册与视图元数据补充
+
+### 12.1 当前 main 基线
+
+- 当前 main HEAD：`b95141962a3fea5f85cd1cd56d304cad6862c1a6`（PR #338 合并提交）。
+- PR #340 已合并：视图完整性检查会比较 `information_schema.TABLES` 中 VIEW 数量与 `information_schema.VIEWS` 的摘要行数，缺少行或 NULL 定义均 fail closed。
+- PR #338 已合并：SSH-only 凭据轮换手册修正 systemd 环境变量名枚举、不同服务 UID 的 owner-only 密钥副本和 GAM `private_key_id` 对照。
+- PR #340 与 PR #338 的 PR-head Full Audit / Emergency Security 均通过。
+- PR #338 合并后 main push：Full Audit run `47050677068` 的前端与 Python 兼容性作业已成功，后端全量测试仍在运行；Emergency Security run `47050677266` 的前端和后端安全测试均成功。必须以这两条 main push workflows 最终 completed/success 作为合并后 CI 证据。
+
+### 12.2 当前旧库诊断边界
+
+- inspect fingerprint 覆盖表、列、索引、约束、CHECK 和视图定义摘要；视图数量/定义摘要不完整时明确标记不完整。
+- triggers、stored procedures、functions、events 仍不在指纹范围；inspect 返回 `physical_schema_match_verified=false` 与 `baseline_adoption_eligible=false`。
+- Issue #332 的受控 baseline adoption 尚未实现。生产旧库仍禁止直接运行 migration apply，也禁止用 `sql/platform.sql` 覆盖旧库。
+
+### 12.3 凭据处置边界
+
+PR #338 只修订执行手册，不是生产凭据变更。JWT RSA/TLS/GAM 新凭据部署、消费者切换、旧凭据撤销、Git refs/forks/artifacts/caches/外部克隆清理与全量复扫，仍需由有权限的操作人通过生产 SSH / IAM 管理权限完成并留存非秘密审计证据。
+
+### 12.4 发布结论
+
+**仓库修复持续合并；生产上线仍未完成。** main Ruleset 强制保护、生产迁移与备份恢复演练、旧库 baseline adoption、真实上下游财务对账、Scheduler fencing、全站逐角色验收、凭据轮换/撤销及生产部署健康检查仍是上线门禁。
