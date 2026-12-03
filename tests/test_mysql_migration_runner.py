@@ -359,16 +359,6 @@ async def test_runner_rejects_wrong_same_name_ledger_table(tmp_path: Path):
         _drop_database(database)
 
 
-def test_runner_rejects_reusing_application_database_account():
-    url = "mysql+aiomysql://same_user:secret@127.0.0.1:3306/platform"
-    with pytest.raises(MigrationRunnerError, match="独立于应用运行账号"):
-        from app.db.migrations.runner import _ensure_distinct_database_account
-        from sqlalchemy.engine import make_url
-
-        _ensure_distinct_database_account(make_url(url), url)
-
-
-def test_runner_rejects_migration_target_database_different_from_application():
 @pytest.mark.asyncio
 async def test_apply_rejects_existing_legacy_schema_without_migration_ledger(tmp_path: Path):
     database = _create_database()
@@ -416,6 +406,17 @@ async def test_apply_rejects_existing_legacy_schema_without_migration_ledger(tmp
     finally:
         _drop_database(database)
 
+
+def test_runner_rejects_reusing_application_database_account():
+    url = "mysql+aiomysql://same_user:secret@127.0.0.1:3306/platform"
+    with pytest.raises(MigrationRunnerError, match="独立于应用运行账号"):
+        from app.db.migrations.runner import _ensure_distinct_database_account
+        from sqlalchemy.engine import make_url
+
+        _ensure_distinct_database_account(make_url(url), url)
+
+
+def test_runner_rejects_migration_target_database_different_from_application():
 
     from app.db.migrations.runner import (
         MigrationRunnerError,
