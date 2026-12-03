@@ -168,6 +168,17 @@
             placeholder="请输入广告主参数（可选）" 
           />
         </el-form-item>
+        <el-form-item label="CPS 入站 IP 白名单" prop="cps_inbound_ip_whitelist">
+          <el-input
+            v-model="formData.cps_inbound_ip_whitelist"
+            type="textarea"
+            :rows="3"
+            maxlength="2048"
+            show-word-limit
+            placeholder="多个 IP/CIDR 使用英文逗号分隔；例如 203.0.113.10,2001:db8::/32"
+          />
+          <div class="form-tip">仅限制该上游发送到 CPS 通知入口的来源；支持 IPv4、IPv6 和 CIDR。留空表示拒绝所有 CPS 入站通知。</div>
+        </el-form-item>
         <el-form-item label="状态" prop="is_active">
           <el-switch v-model="formData.is_active" />
         </el-form-item>
@@ -219,6 +230,7 @@ const formData = reactive({
   email: '',
   mobile: '',
   advertiser_params: '',
+  cps_inbound_ip_whitelist: '',
   is_active: true
 })
 
@@ -292,6 +304,7 @@ const handleAdd = async () => {
     email: '',
     mobile: '',
     advertiser_params: '',
+    cps_inbound_ip_whitelist: '',
     is_active: true
   })
   dialogVisible.value = true
@@ -306,6 +319,7 @@ const handleEdit = (row) => {
     email: row.email || '',
     mobile: row.mobile || '',
     advertiser_params: row.advertiser_params || '',
+    cps_inbound_ip_whitelist: row.cps_inbound_ip_whitelist || '',
     is_active: row.is_active
   })
   dialogVisible.value = true
@@ -527,6 +541,8 @@ onBeforeUnmount(() => {
 .table-wrapper :deep(.el-table) {
   min-width: 1000px;
 }
+
+.form-tip { margin-top: 6px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 
 .pagination-container {
   margin-top: 20px;
