@@ -66,7 +66,7 @@ __all__ = [
     "ConversionDeductionScopeLock",
     "SensitivePathProbeLog",
     "SensitiveBlockedIP",
-"PostbackIpWhitelist",
+    "PostbackIpWhitelist",
     "CPSInboundIpDeniedLog",
     "ThirdPartyReportLog",
     "ThirdPartyReportIdentityLock",
