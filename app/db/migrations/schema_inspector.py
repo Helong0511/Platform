@@ -94,6 +94,18 @@ def _view_definitions_complete(
     )
 
 
+def _redacted_endpoint(url) -> dict[str, Any]:
+    """返回可关联但不可直接识别内网主机/Socket 路径的端点信息。"""
+    host = (url.host or "").strip().casefold()
+    return {
+        "host": "redacted" if host else "unix_socket",
+        "host_fingerprint": (
+            hashlib.sha256(host.encode("utf-8")).hexdigest()[:16] if host else None
+        ),
+        "port": url.port,
+    }
+
+
 def schema_fingerprint(inventory: dict[str, list[dict[str, Any]]]) -> str:
     """对完整元数据计算稳定 SHA-256；不输出列默认值等潜在敏感内容。"""
     volatile_table_fields = {"TABLE_ROWS", "DATA_LENGTH", "INDEX_LENGTH"}
@@ -188,10 +200,7 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                     "charset": identity["charset_name"],
                     "collation": identity["collation_name"],
                     "account": identity["account_identity"],
-                    "endpoint": {
-                        "host": url.host or "unix_socket",
-                        "port": url.port,
-                    },
+                    "endpoint": _redacted_endpoint(url),
                     "view_definitions_complete": view_definitions_complete,
                     "table_count": sum(
                         1 for row in table_rows if row["TABLE_TYPE"] == "BASE TABLE"
