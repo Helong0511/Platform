@@ -54,6 +54,7 @@ async def validate_cps_advertiser_source_ip(
     is_cps_bound = await db.scalar(
         select(CPSBindingConfig.id)
         .where(CPSBindingConfig.advertiser_id == advertiser_id)
+        .with_for_update(read=True)
         .limit(1)
     )
     if is_cps_bound is None:
@@ -61,6 +62,7 @@ async def validate_cps_advertiser_source_ip(
     allowlist = await db.scalar(
         select(Advertiser.cps_inbound_ip_whitelist)
         .where(Advertiser.id == advertiser_id)
+        .with_for_update(read=True)
         .limit(1)
     )
     if cps_ip_is_allowed(source_ip, allowlist):
