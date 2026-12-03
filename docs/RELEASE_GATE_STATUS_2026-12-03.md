@@ -1,0 +1,94 @@
+# Platform 发布门禁状态（2026-12-03）
+
+> 本文件是发布门禁快照，不代表生产已部署。只记录可核验的仓库、CI 与外部验收证据；未取得的生产证据明确标记为未完成。
+
+## 1. 当前代码基线
+
+- `main` 当前 HEAD：`4db66973c696b563324dd25279257aaef187bb10`。
+- PR #326 已于 2026-12-03 squash 合并；合并提交：`4db66973c696b563324dd25279257aaef187bb10`。
+- PR #326 的 Full Audit CI 与 Emergency Security CI 在 PR head `5635f67489087924cad384922031f12b3dbda0a0` 全部通过。
+- 合并后的 main push 工作流：Full Audit run `47033109745`、Emergency Security run `47033109748`。本快照生成时后端全量测试仍在运行；Emergency Security 后端测试仍在运行；前端与 Python 兼容性作业已通过。必须再次核验这两个 run 最终均 completed/success，不能把 PR head 通过等同于合并后 main CI 通过。
+- PR #325 已合并：CPS advertiser 级 IPv4/IPv6/CIDR 入站 IP 白名单及拒绝来源审计。
+- PR #326 新增真实 MySQL 8.0 / REPEATABLE READ 测试：两个独立 worker 并发 claim 同一 Outbox 仅一个成功；过期 lease 的旧 worker 无法 finalize，任务进入 unknown，不自动重发。它不证明真实下游投递、回执或生产对账已经验收。
+
+## 2. P0 安全阻断：历史凭据暴露（Issue #143）
+
+仍未完成生产验收。当前 Git tree 不包含已移除的历史敏感文件路径，不等于凭据泄露处置完成。
+
+必须由凭据所有者按顺序完成并留存证据：
+1. 确认 JWT RSA、TLS、GAM 服务账号凭据用途、所有消费者与依赖。
+2. 部署新凭据并验证 API、Scheduler、报表服务及 TLS 外部握手。
+3. 撤销旧凭据，验证旧 Token/旧 Key 失效。
+4. 清理并验证完整 Git refs（branches/tags）、forks、CI artifacts、缓存和外部克隆的处置范围。
+5. 全量复扫并记录审计结果。
+
+不得在新凭据部署验证前重写历史；不得在聊天、Issue 或 PR 中提交秘密。当前没有生产 SSH、GCP IAM 或生产服务凭据访问证据，因此本项仍是 P0 阻断。
+
+## 3. main 分支保护（Issue #226）
+
+2026-12-03 读取 GitHub main Branch Protection API，返回：
+- `protected=false`
+- `protection.enabled=false`
+- `required_status_checks.enforcement_level=off`
+- 无必需状态检查。
+
+因此目前可确认 main 没有服务端强制保护，不能仅凭 CI 绿色阻止绕过检查的直接推送。需要仓库管理员在 Settings → Rules → Rulesets 配置：
+- 必须通过 Pull Request 合并；
+- 必须通过 Full Audit CI 与 Emergency Security CI；
+- 禁止 force push；
+- 禁止删除 main。
+
+配置后须由有管理权限的身份再次读取 API 验证。当前连接没有管理权限，不能代替仓库管理员完成配置。
+
+## 4. CPS 财务闭环与 Retry Outbox（Issues #268、#285）
+
+代码层已有 M:N Advertiser-Publisher 绑定、决策快照、双人审批、独立 Retry Outbox、fencing lease、凭据引用/版本、入站 IP 白名单与拒绝审计。
+
+PR #326 的 MySQL 集成测试已合并，但仍需补足：
+- Worker 在 claim 后、发起 HTTP 前、HTTP 成功后 DB commit 前崩溃的故障注入；
+- 网络超时、迟到响应、认证轮换、目标 URL/参数模板漂移；
+- 人工核实“未送达”证据与双人审批后再补发的完整状态机验收；
+- 真实上下游逐笔核对 conversion、金额、币种、扣量规则、重复回调和拒绝回调；
+- 生产数据库迁移、备份恢复、回滚与受控放量演练。
+
+**生产 Retry Outbox Worker 必须继续保持关闭**，直到真实下游验收、对账及生产负责人批准完成。unknown 状态不得自动重发；不能把“审批通过”描述为“已经发出下游请求”。
+
+## 5. 通用 Scheduler fencing（Issue #266）
+
+当前调度器采用 MySQL 行锁与 Redis 辅助锁，使用 run_count 检查释放所有权；遇到陈旧运行记录时采取 fail-closed，拒绝仅凭超时自动抢占。这能降低误并发风险，但不等于完整 fencing。
+
+仍需实现并验证：
+- 数据库权威的单调递增 execution epoch / fencing token；
+- 持久化 lease owner、token、heartbeat、lease expiry 与硬截止时间；
+- 每次任务业务写入/外部副作用都验证当前 epoch，拒绝旧 worker 迟到写入；
+- MySQL 多实例并发 claim、续租、过期恢复、旧 worker 迟到提交的集成测试；
+- Redis 故障、网络分区、进程崩溃、数据库死锁和事务回滚故障注入。
+
+在这些能力完成前，不应自动回收疑似仍在执行的任务锁，也不能宣称通用 Scheduler 已具备 fencing。
+
+## 6. 其他上线阻断
+
+- Issue #272：全站前端页面逐页验收未完成。关键页面已有测试不等于所有路由、权限、API、空状态、错误状态、分页竞态、移动端布局和危险操作均已验收。
+- Issue #146：Postback event_name 历史 NULL/空白/冲突数据审计、来源裁决、幂等回填与约束收敛，需在生产只读副本核验。
+- Issues #225、#261：Telegram 通知与通知队列迁移仍需多 Worker、重复/丢失、限流、重试、滚动升级和生产回填验收。
+- 生产环境：未取得 Ubuntu 主机 systemd、Nginx、环境变量、MySQL/Redis、磁盘/内存、备份恢复、监控告警与回滚验证结果。
+- 数据库迁移：需在生产等价副本验证旧 schema 升级、重复执行、中断恢复、回滚兼容及数据一致性。
+
+## 7. 生产上线准入清单
+
+上线前必须全部具备可核验结果：
+1. JWT/TLS/GAM 轮换、运行时切换、旧凭据撤销和历史处置审计完成。
+2. main Ruleset 已启用，PR 与必需 CI 检查由 GitHub 服务端强制执行。
+3. 所有待发布 migration 在生产等价副本完成升级、重跑、中断恢复和回滚演练。
+4. 数据库与 Redis 备份完成，并成功执行恢复演练。
+5. CPS/Postback 真实上下游端到端测试、重复/超时/迟到回调处理、逐笔金额与币种对账完成。
+6. Scheduler fencing 和关键通知链路通过多实例故障注入。
+7. 全站前端关键业务页面按角色完成浏览器验收。
+8. 最终发布 SHA 的 Full Audit CI 与 Emergency Security CI 均 completed/success。
+9. 生产负责人批准维护窗口；部署后健康检查、业务冒烟、告警和回滚观察完成。
+
+## 8. 发布结论
+
+**状态：持续修复并合并 main；生产上线尚未完成。**
+
+当前代码基线与 CI 只能证明仓库代码在指定隔离环境中的验证结果。P0 凭据轮换/撤销、main 分支保护、生产迁移与恢复演练、真实上下游财务对账、Scheduler fencing、全站前端验收及生产部署验证未全部完成前，不得宣称系统达到生产上线条件。
