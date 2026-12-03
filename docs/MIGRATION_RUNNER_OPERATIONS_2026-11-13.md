@@ -847,3 +847,19 @@ python -m app.db.migrations inspect
 - 若要诊断生产库，先由 DBA 确认应用账号具备所需的只读元数据可见性；优先在只读副本执行。将完整 JSON 输出按内部敏感数据管理，不要提交公开 issue 或粘贴到公开日志。
 
 **禁止事项仍然有效：**旧库没有 ledger 时不得直接运行 `apply`；不得用 `sql/platform.sql` 覆盖现有库；baseline adoption 必须另行设计、审核、测试并经过明确人工批准。
+
+
+## 2026-12-03 补充：只读 inspect 的 migration ledger 状态审计
+
+python -m app.db.migrations inspect 除 ledger 是否存在及记录数外，还会读取账本记录并与当前 manifest 做只读比对，输出 ledger_audit：
+
+- missing：账本表不存在；旧库不得直接运行 apply。
+- empty：账本表存在但没有记录；不代表历史迁移已执行。
+- valid_prefix_pending：账本记录是 checksum 正确的连续 manifest 前缀，但仍有 revision 待执行；仍不能据此认定物理 schema 与目标版本一致。
+- current：账本记录与 manifest 完整匹配且无待执行 revision；这仍只验证 migration 历史，不验证物理 schema。
+- checksum_drift、non_contiguous_history、incomplete_revision、invalid：历史校验失败，必须人工核验；不得自动修复或继续迁移。
+- unreadable：账本结构或只读账号权限不兼容；inspect 保留结构盘点结果，但 ledger 结论为阻断。
+
+审计读取 revision/checksum/status/execution_order 等字段，不写账本、不运行历史 SQL。若账本表结构与 Runner 当前版本不兼容，会返回 unreadable，不会尝试 ALTER 或重建。
+
+**重要边界：**current 不是 schema adoption，也不是物理结构无漂移证明。当前仓库尚无经过人工审阅、逐 revision 验证的旧生产 schema baseline 定义；因此 inspect 不能自动判定历史 DDL 已执行，也不能自动 adoption。只有在独立的基线规范、生产等价副本验证和审批完成后，才可实现受控 adoption。
