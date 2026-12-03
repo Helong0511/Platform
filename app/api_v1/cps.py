@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import require_admin
 from app.core.utils import get_app_now_naive, parse_date_to_app_timezone
+from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
 from app.models.models import (
     Advertiser, Publisher, CPSBindingConfig, CPSForwardDecision,
     PostbackForwardLog, PostbackConversion, CPSInboundIpDeniedLog,
@@ -18,7 +19,6 @@ from app.models.models import (
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
-from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
 
 
 def _positive_id(value, field_name: str) -> int:
