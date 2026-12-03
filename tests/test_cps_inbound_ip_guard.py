@@ -104,7 +104,6 @@ async def test_cps_advertiser_allowed_ip_passes_without_audit():
 @pytest.mark.asyncio
 async def test_advertiser_ip_allowlist_can_be_updated_with_existing_deduction_configs(monkeypatch):
     from app.models.base import UserRole
-    from app.services import cps_inbound_ip_guard  # ensure shared parser is loaded
     from app.services.cpl import advertiser_service as advertiser_service_module
     from app.services.cpl.advertiser_service import AdvertiserService
 
