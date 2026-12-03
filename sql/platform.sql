@@ -228,6 +228,7 @@ CREATE TABLE IF NOT EXISTS `advertiser_tests`  (
 -- ----------------------------
 -- Table structure for advertisers
 -- ----------------------------
+DROP TABLE IF EXISTS `cps_inbound_ip_denied_logs`;
 DROP TABLE IF EXISTS `advertisers`;
 CREATE TABLE IF NOT EXISTS `advertisers`  (
   `id` INT NOT NULL AUTO_INCREMENT COMMENT '广告主ID',
