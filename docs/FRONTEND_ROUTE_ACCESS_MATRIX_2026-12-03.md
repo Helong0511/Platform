@@ -18,24 +18,24 @@
 | `/app` | （匿名/重定向） | 继承 /app requiresAuth；无额外角色限制 | 重定向 | 待覆盖 |
 | `/app/dashboard` | Dashboard | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
 | `/app/ad-data` | （匿名/重定向） | 继承 /app requiresAuth；无额外角色限制 | 重定向 | 待覆盖 |
-| `/app/ad-data/daily-report` | DailyReportSummary | requiresAdDataAccess | 页面 | 待覆盖 |
-| `/app/ad-data/daily-report/country` | DailyReportCountry | requiresAdDataAccess | 页面 | 待覆盖 |
-| `/app/ad-data/daily-report/ad-unit` | DailyReportAdUnit | requiresAdDataAccess | 页面 | 待覆盖 |
+| `/app/ad-data/daily-report` | DailyReportSummary | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
+| `/app/ad-data/daily-report/country` | DailyReportCountry | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
+| `/app/ad-data/daily-report/ad-unit` | DailyReportAdUnit | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
 | `/app/ad-data/daily-report/ad-unit-country` | （匿名/重定向） | 继承 /app requiresAuth；无额外角色限制 | 重定向 | 待覆盖 |
-| `/app/ad-data/detail-report` | DailyReportDetail | requiresAdDataAccess | 页面 | 待覆盖 |
-| `/app/ad-data/tb-search-data` | TBSearchData | requiresAdDataAccess | 页面 | 待覆盖 |
-| `/app/admin/ad-data-rows` | AdminAdDataRows | requiresAdmin, requiresAdDataAccess | 页面 | 待覆盖 |
-| `/app/admin/ad-data-health` | AdDataHealth | requiresAdmin | 页面 | 待覆盖 |
+| `/app/ad-data/detail-report` | DailyReportDetail | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
+| `/app/ad-data/tb-search-data` | TBSearchData | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
+| `/app/admin/ad-data-rows` | AdminAdDataRows | requiresAdmin, requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
+| `/app/admin/ad-data-health` | AdDataHealth | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/users` | UserManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/products` | ProductManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
-| `/app/admin/import-training` | ImportTraining | requiresAdmin | 页面 | 待覆盖 |
+| `/app/admin/import-training` | ImportTraining | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/scheduled-tasks` | ScheduledTaskManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/gam-scheduler` | GamSchedulerConfig | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/audit-logs` | AuditLogManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/third-party-reports` | ThirdPartyReportManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/postback` | PostbackManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
-| `/app/admin/postback-ip-whitelist` | PostbackIpWhitelist | requiresAdmin | 页面 | 待覆盖 |
-| `/app/admin/short-links` | ShortLinkManagement | requiresAdmin | 页面 | 待覆盖 |
+| `/app/admin/postback-ip-whitelist` | PostbackIpWhitelist | requiresAdmin | 页面 | 已做浏览器冒烟 |
+| `/app/admin/short-links` | ShortLinkManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/advertisers` | AdvertiserManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/publishers` | PublisherManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/offers` | OfferManagement | requiresPublisher | 页面 | 已做浏览器冒烟 |
@@ -43,18 +43,18 @@
 | `/app/admin/discounts` | DiscountManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/cps-monitoring` | CPSMonitoring | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/cps-bindings` | CPSBindingManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
-| `/app/admin/conversion-deductions` | ConversionDeductionManagement | requiresAdmin | 页面 | 待覆盖 |
+| `/app/admin/conversion-deductions` | ConversionDeductionManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/deduction-stats` | DeductionStats | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/deduction-logs` | DeductionLogs | requiresAdmin | 页面 | 已做浏览器冒烟 |
-| `/app/admin/affiliate-test` | AffiliateTest | requiresAdmin | 页面 | 待覆盖 |
+| `/app/admin/affiliate-test` | AffiliateTest | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/conversion-summary` | ConversionSummary | requiresPublisher | 页面 | 已做浏览器冒烟 |
 | `/app/admin/conversion-log` | （匿名/重定向） | requiresAdmin | 重定向 | 待覆盖 |
-| `/app/admin/click-log` | ClickLog | requiresAdmin | 页面 | 待覆盖 |
-| `/app/admin/sessions` | SessionManagement | requiresAdmin | 页面 | 待覆盖 |
+| `/app/admin/click-log` | ClickLog | requiresAdmin | 页面 | 已做浏览器冒烟 |
+| `/app/admin/sessions` | SessionManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/telegram-notification-config` | TelegramNotificationConfig | requiresAdmin | 页面 | 已做浏览器冒烟 |
-| `/app/admin/cache` | CacheManagement | requiresAdmin | 页面 | 待覆盖 |
-| `/app/admin/cloak-management` | CloakManagement | requiresAdmin | 页面 | 待覆盖 |
-| `/app/admin/sensitive-path-probes` | SensitivePathProbeManagement | requiresAdmin | 页面 | 待覆盖 |
+| `/app/admin/cache` | CacheManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
+| `/app/admin/cloak-management` | CloakManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
+| `/app/admin/sensitive-path-probes` | SensitivePathProbeManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/countries` | CountryManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/monitoring` | MonitoringDashboard | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/monitoring/alerts` | AlertManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
