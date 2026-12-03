@@ -234,3 +234,16 @@ PR #338 只修订执行手册，不是生产凭据变更。JWT RSA/TLS/GAM 新�
 - PR #350 合并后 main push Full Audit run `47057209120` 与 Emergency Security run `47057209159` 正在运行，最终结论待完成。
 
 **生产上线状态未变：**生产 SSH 升级、旧库 baseline adoption、凭据实际轮换/撤销、main Ruleset、备份恢复、CPS 财务对账、Scheduler fencing 和生产健康检查仍未完成。
+
+
+## 15. 2026-12-03 前端全路由冒烟收口（PR #352–#354）
+
+- 当前 main HEAD：`95fc152a2032508d247c9dfb79e49677841922da`（PR #354 合并提交）。
+- PR #352：根路径、/app 默认入口与旧路径重定向测试。
+- PR #353：更新 47 个 /app 子路由矩阵，区分页面挂载与预期重定向。
+- PR #354：修复 404 返回 Dashboard 错误路径，新增未知 URL、404 文案和返回 Dashboard 浏览器测试。
+- 当前 47 个 /app 子路由，以及 /、/login、/app、404 顶层入口均有 Playwright 冒烟覆盖。
+- PR #352–#354 的 PR-head Full Audit / Emergency Security、Node 单测、前端 lint/build、Playwright E2E、后端完整单测均通过。
+- **边界：**全路由冒烟只验证路由落点和页面根组件挂载，不代表所有页面的真实业务交互、完整 API 错误/空态、导出、写操作、破坏性确认、真实角色数据与移动端逐页验收已完成。
+
+生产上线门禁保持未完成：旧库 baseline adoption、生产凭据实际轮换/撤销、main Ruleset 强制保护、备份恢复演练、CPS 上下游财务对账、Scheduler fencing、Ubuntu 生产部署与健康检查。
