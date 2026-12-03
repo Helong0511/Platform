@@ -72,9 +72,14 @@ def _json_value(value: Any) -> Any:
 
 def schema_fingerprint(inventory: dict[str, list[dict[str, Any]]]) -> str:
     """对完整元数据计算稳定 SHA-256；不输出列默认值等潜在敏感内容。"""
+    volatile_table_fields = {"TABLE_ROWS", "DATA_LENGTH", "INDEX_LENGTH"}
     canonical = {
         section: [
-            {key: _json_value(value) for key, value in sorted(row.items())}
+            {
+                key: _json_value(value)
+                for key, value in sorted(row.items())
+                if not (section == "tables" and key in volatile_table_fields)
+            }
             for row in rows
         ]
         for section, rows in sorted(inventory.items())
