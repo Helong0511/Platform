@@ -103,7 +103,7 @@ async def test_cps_fans_out_to_each_active_publisher_with_independent_amount_sna
         _config(2, 22, amount=True, amount_ratio="0.25"),
     ]
     db = _FakeSession(
-        [SimpleNamespace(id=500), configs, None, None, None],
+        [SimpleNamespace(id=500), configs, None, None, None, None],
         {11: _publisher(11), 22: _publisher(22)},
     )
 
