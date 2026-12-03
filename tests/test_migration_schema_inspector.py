@@ -2,6 +2,7 @@ import pytest
 
 from app.db.migrations.runner import MigrationRunnerError
 from app.db.migrations.schema_inspector import (
+    _redacted_endpoint,
     _view_definitions_complete,
     inspect_mysql_schema,
     schema_fingerprint,
@@ -64,3 +65,20 @@ def test_view_inventory_is_complete_only_when_every_visible_view_has_a_hash():
     views = [{"TABLE_NAME": "report_view", "VIEW_DEFINITION_SHA256": "a" * 64}]
     assert _view_definitions_complete(tables, views) is True
     assert _view_definitions_complete([], []) is True
+
+
+def test_schema_inspector_redacts_network_endpoint_and_socket_path():
+    from sqlalchemy.engine import make_url
+
+    tcp = _redacted_endpoint(make_url("mysql+asyncmy://user:secret@db.internal:3307/app"))
+    socket = _redacted_endpoint(
+        make_url("mysql+asyncmy://user:secret@localhost/app?unix_socket=%2Frun%2Fmysql%2Fmysql.sock")
+    )
+
+    assert tcp["host"] == "redacted"
+    assert tcp["port"] == 3307
+    assert tcp["host_fingerprint"]
+    assert "db.internal" not in str(tcp)
+    assert socket["host"] == "unix_socket"
+    assert socket["port"] is None
+    assert "/run/mysql" not in str(socket)
