@@ -163,17 +163,6 @@ class PostbackProcessor:
         third_party_report_outbox_id: Optional[int] = None
 
         try:
-            # ========== 第 1 步：IP 验证 ==========
-            logger.info("=== 第 1 步：IP 验证 ===")
-            ip_valid, cleaned_ip = await IpValidator.validate(request_ip, db)
-            logger.info("IP 验证结果: valid=%s", ip_valid)
-            
-            if not ip_valid:
-                logger.warning("IP 验证失败，处理失败流程")
-                return await PostbackProcessor._handle_ip_failure(
-                    platform, raw_data, db, request_ip=cleaned_ip
-                )
-            
             # ========== 第 2 步：数据验证 ==========
             logger.info("=== 第 2 步：数据验证 ===")
             # 优先使用平台特定处理器
@@ -232,6 +221,43 @@ class PostbackProcessor:
                 "Click 关联完成：field_count=%s",
                 len(click_association) if isinstance(click_association, dict) else 0,
             )
+
+            # 必须先通过可信 click 归因确定上游身份，再执行该广告主自己的 CPS 入站白名单。
+            # 未授权 CPS 来源只写安全审计并返回 403，绝不进入通用待审批队列。
+            advertiser_id = (click_association or {}).get("advertiser_id")
+            try:
+                advertiser_id = int(advertiser_id) if advertiser_id is not None else None
+            except (TypeError, ValueError, OverflowError):
+                advertiser_id = None
+            cps_ip_allowed = None
+            if advertiser_id and advertiser_id > 0:
+                from app.services.cps_inbound_ip_guard import validate_cps_advertiser_source_ip
+                cps_ip_allowed = await validate_cps_advertiser_source_ip(
+                    db=db,
+                    advertiser_id=advertiser_id,
+                    platform=platform,
+                    source_ip=request_ip,
+                )
+            if cps_ip_allowed is False:
+                logger.warning(
+                    "CPS 上游来源 IP 被拒绝：advertiser_id=%s source_ip_present=%s",
+                    advertiser_id,
+                    bool(request_ip),
+                )
+                return {
+                    "success": False,
+                    "forbidden": True,
+                    "retryable": False,
+                    "message": "CPS source IP is not allowed",
+                }
+            if cps_ip_allowed is None:
+                # 非 CPS 绑定仍保持原有全局 Postback 白名单和待审批处理。
+                ip_valid, cleaned_ip = await IpValidator.validate(request_ip, db)
+                if not ip_valid:
+                    logger.warning("IP 验证失败，处理失败流程")
+                    return await PostbackProcessor._handle_ip_failure(
+                        platform, raw_data, db, request_ip=cleaned_ip
+                    )
 
             # ========== 第 4.5 步：Offer 激活状态校验 ==========
             logger.info("=== 第 4.5 步：Offer 激活状态校验 ===")
