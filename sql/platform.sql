@@ -260,7 +260,7 @@ CREATE TABLE IF NOT EXISTS `cps_inbound_ip_denied_logs` (
   KEY `idx_cps_ip_denied_ip_created` (`source_ip`, `created_at`),
   CONSTRAINT `fk_cps_ip_denied_advertiser` FOREIGN KEY (`advertiser_id`)
     REFERENCES `advertisers` (`id`) ON DELETE SET NULL
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = 'CPS 上游入站 IP 拒绝审计' ROW_FORMAT = DYNAMIC;
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'CPS 上游入站 IP 拒绝审计' ROW_FORMAT = DYNAMIC;
 
 
 -- ----------------------------
