@@ -1,4 +1,6 @@
 """CPS 上游独立 IP 白名单解析与匹配测试。"""
+from types import SimpleNamespace
+
 import pytest
 
 from app.services.cps_inbound_ip_guard import (
@@ -97,3 +99,48 @@ async def test_cps_advertiser_allowed_ip_passes_without_audit():
     assert db.added == []
     assert db.commits == 0
     assert all(query._for_update_arg is not None for query in db.queries)
+
+
+@pytest.mark.asyncio
+async def test_advertiser_ip_allowlist_can_be_updated_with_existing_deduction_configs(monkeypatch):
+    from app.models.base import UserRole
+    from app.services import cps_inbound_ip_guard  # ensure shared parser is loaded
+    from app.services.cpl import advertiser_service as advertiser_service_module
+    from app.services.cpl.advertiser_service import AdvertiserService
+
+    class _Db:
+        async def flush(self):
+            return None
+
+        async def refresh(self, _row):
+            return None
+
+    advertiser = SimpleNamespace(
+        id=9,
+        advertiser_name="upstream",
+        email=None,
+        mobile=None,
+        advertiser_params=None,
+        cps_inbound_ip_whitelist=None,
+        is_active=True,
+    )
+    service = AdvertiserService(_Db())
+
+    async def _get_advertiser(_advertiser_id, _current_user):
+        return advertiser
+
+    async def _noop(*_args, **_kwargs):
+        return None
+
+    service.get_advertiser_by_id = _get_advertiser
+    monkeypatch.setattr(advertiser_service_module, "log_user_action", _noop)
+    monkeypatch.setattr(advertiser_service_module, "commit_audit_log", _noop)
+    current_user = SimpleNamespace(role=UserRole.ADMIN, username="admin", id=1)
+
+    updated = await service.update_advertiser(
+        9,
+        {"cps_inbound_ip_whitelist": "203.0.113.7,2001:db8::/32"},
+        current_user,
+    )
+
+    assert updated.cps_inbound_ip_whitelist == "203.0.113.7/32,2001:db8::/32"
