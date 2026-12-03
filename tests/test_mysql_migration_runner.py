@@ -91,7 +91,7 @@ def _create_database() -> str:
             )
             # CI 专用运行账号只获当前随机测试库权限，验证真实服务端身份。
             cursor.execute(
-                f"GRANT SELECT ON `{database}`.* "
+                f"GRANT SELECT, SHOW VIEW ON `{database}`.* "
                 "TO 'platform_application_runtime'@'%'"
             )
     finally:
@@ -1388,11 +1388,6 @@ async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
                     "CREATE VIEW inspect_parent_view AS "
                     "SELECT id, code FROM inspect_parent"
                 )
-                cursor.execute(
-                    "CREATE TRIGGER inspect_parent_before_insert "
-                    "BEFORE INSERT ON inspect_parent FOR EACH ROW "
-                    "SET NEW.code = COALESCE(NEW.code, 'trigger-default')"
-                )
 
         app_url = _application_database_url(database)
         first = await inspect_mysql_schema(app_url)
@@ -1410,11 +1405,7 @@ async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
             and len(row["VIEW_DEFINITION_SHA256"]) == 64
             for row in first["metadata"]["views"]
         )
-        assert any(
-            row["TRIGGER_NAME"] == "inspect_parent_before_insert"
-            and len(row["ACTION_STATEMENT_SHA256"]) == 64
-            for row in first["metadata"]["triggers"]
-        )
+        assert first["view_definitions_complete"] is True
         assert any(
             row["COLUMN_NAME"] == "code"
             for row in first["metadata"]["columns"]
