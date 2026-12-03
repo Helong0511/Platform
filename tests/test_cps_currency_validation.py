@@ -26,8 +26,10 @@ class _FakeSession:
     def __init__(self, configs):
         self.execute_results = [SimpleNamespace(id=500), configs, None]
         self.added = []
+        self.queries = []
 
-    async def execute(self, _query):
+    async def execute(self, query):
+        self.queries.append(query)
         return _Result(self.execute_results.pop(0))
 
     async def get(self, *_args):
@@ -93,3 +95,28 @@ def test_cps_persisted_decision_currency_keeps_snapshot_source():
         "CNY",
         "upstream_payload",
     )
+
+
+
+@pytest.mark.asyncio
+async def test_cps_binding_config_lookup_uses_current_locking_read():
+    # CPS 配对不能用 RR 事务旧快照读取，否则新建/启用的规则可能被漏掉并回退旧转发路径。
+    config = SimpleNamespace(
+        id=1,
+        advertiser_id=9,
+        publisher_id=11,
+        is_active=False,
+        enable_volume_deduction=False,
+        volume_deduction_ratio=Decimal("0"),
+        volume_deduction_strategy="deterministic_hash",
+        enable_amount_deduction=False,
+        amount_deduction_ratio=Decimal("0"),
+    )
+    db = _FakeSession([config])
+    conversion = SimpleNamespace(id=500, advertiser_id=9)
+
+    result = await enqueue_cps_forward_targets(db, conversion, {"advertiser_id": 9})
+
+    assert result == 0
+    assert len(db.queries) == 2
+    assert db.queries[1]._for_update_arg is not None
