@@ -229,10 +229,14 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
     if conversion_lock.scalars().first() is None:
         raise RuntimeError("CPS 入队转化记录不存在，拒绝创建决策和下游队列")
 
+    # 绑定配置也必须使用 MySQL 当前读：同一请求事务此前可能已建立 RR 快照，
+    # 普通 SELECT 会漏掉事务开始后新增/启用的 CPS 配对，随后错误返回 None 并回退旧单渠道路径。
+    # 锁定读同时保证本次扇出期间配对规则不会被并发修改。
     configs = (await db.execute(
         select(CPSBindingConfig)
         .where(CPSBindingConfig.advertiser_id == advertiser_id)
         .order_by(CPSBindingConfig.publisher_id.asc())
+        .with_for_update()
     )).scalars().all()
     if not configs:
         return None
