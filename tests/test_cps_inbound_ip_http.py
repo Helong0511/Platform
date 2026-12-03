@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from app.services.cpl import postback_receive_service as receive_module
+import app.services.cpl.postback_receive_service as receive_module
 
 
 @pytest.mark.asyncio
