@@ -89,7 +89,7 @@ def _create_database() -> str:
                 f"CREATE DATABASE `{database}` "
                 "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
             )
-            # CI 专用运行账号只获当前随机测试库权限，验证真实服务端身份。
+            # CI 专用诊断账号仅获当前随机测试库的 SELECT/SHOW VIEW 只读权限。
             cursor.execute(
                 f"GRANT SELECT, SHOW VIEW ON `{database}`.* "
                 "TO 'platform_application_runtime'@'%'"
