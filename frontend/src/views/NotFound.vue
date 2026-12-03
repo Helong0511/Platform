@@ -10,7 +10,7 @@
 <div class="not-found-container">
     <h1>404 - 页面未找到</h1>
     <p>您访问的页面不存在或已被移除</p>
-    <router-link to="/dashboard" class="back-link">返回首页</router-link>
+    <router-link to="/app/dashboard" class="back-link">返回首页</router-link>
   </div>
 </template>
 
