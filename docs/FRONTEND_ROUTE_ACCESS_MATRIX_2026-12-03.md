@@ -4,24 +4,24 @@
 
 ## 顶层路由
 
-| 路径 | 行为 | 认证 |
-|---|---|---|
-| `/` | 重定向到 `/login` | 公开入口 |
-| `/login` | 登录页 | 无需认证 |
-| `/app` | 主布局，默认重定向 Dashboard | 需要认证 |
-| `/:pathMatch(.*)*` | 404 | 公开错误页 |
+| 路径 | 行为 | 认证 | 当前 E2E |
+|---|---|---|---|
+| `/` | 重定向到 `/login` | 公开入口 | 已做浏览器冒烟 |
+| `/login` | 登录页 | 无需认证 | 已做浏览器冒烟 |
+| `/app` | 主布局，默认重定向 Dashboard | 需要认证 | 已做浏览器冒烟 |
+| `/:pathMatch(.*)*` | 404 | 公开错误页 | 待覆盖 |
 
 ## /app 子路由
 
 | 路径 | 路由名称 | 额外权限 meta | 类型 | 当前 E2E |
 |---|---|---|---|---|
-| `/app` | （匿名/重定向） | 继承 /app requiresAuth；无额外角色限制 | 重定向 | 待覆盖 |
+| `/app` | （匿名/重定向） | 继承 /app requiresAuth；无额外角色限制 | 重定向 | 已做浏览器冒烟 |
 | `/app/dashboard` | Dashboard | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
-| `/app/ad-data` | （匿名/重定向） | 继承 /app requiresAuth；无额外角色限制 | 重定向 | 待覆盖 |
+| `/app/ad-data` | （匿名/重定向） | 继承 /app requiresAuth；无额外角色限制 | 重定向 | 已做浏览器冒烟 |
 | `/app/ad-data/daily-report` | DailyReportSummary | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
 | `/app/ad-data/daily-report/country` | DailyReportCountry | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
 | `/app/ad-data/daily-report/ad-unit` | DailyReportAdUnit | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
-| `/app/ad-data/daily-report/ad-unit-country` | （匿名/重定向） | 继承 /app requiresAuth；无额外角色限制 | 重定向 | 待覆盖 |
+| `/app/ad-data/daily-report/ad-unit-country` | （匿名/重定向） | 继承 /app requiresAuth；无额外角色限制 | 重定向 | 已做浏览器冒烟 |
 | `/app/ad-data/detail-report` | DailyReportDetail | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
 | `/app/ad-data/tb-search-data` | TBSearchData | requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
 | `/app/admin/ad-data-rows` | AdminAdDataRows | requiresAdmin, requiresAdDataAccess | 页面 | 已做浏览器冒烟 |
@@ -48,7 +48,7 @@
 | `/app/admin/deduction-logs` | DeductionLogs | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/affiliate-test` | AffiliateTest | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/conversion-summary` | ConversionSummary | requiresPublisher | 页面 | 已做浏览器冒烟 |
-| `/app/admin/conversion-log` | （匿名/重定向） | requiresAdmin | 重定向 | 待覆盖 |
+| `/app/admin/conversion-log` | （匿名/重定向） | requiresAdmin | 重定向 | 已做浏览器冒烟 |
 | `/app/admin/click-log` | ClickLog | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/sessions` | SessionManagement | requiresAdmin | 页面 | 已做浏览器冒烟 |
 | `/app/admin/telegram-notification-config` | TelegramNotificationConfig | requiresAdmin | 页面 | 已做浏览器冒烟 |
@@ -75,6 +75,10 @@
 ## 尚未完成的页面验收
 
 标记为“待覆盖”的路由仍需按业务风险逐批补齐：API 请求契约、loading/error/empty、筛选/分页/导出、重复提交、破坏性操作确认、桌面/移动端布局与真实角色边界。冒烟测试只证明页面能够挂载和路由权限基础行为，不等同于完整业务验收。
+
+## 2026-12-03 路由冒烟覆盖更新
+
+PR #352 已验证根路径登录重定向、登录后访问 /app 的默认 Dashboard 重定向，以及 3 个兼容/旧路径重定向。当前 47 个 /app 子路由均已纳入 Playwright 冒烟（页面挂载或预期重定向）；顶层 404 路由仍待覆盖。该状态不代表每个页面的完整交互、真实 API 数据或生产角色验收已经完成。
 
 ## 完成规则
 
