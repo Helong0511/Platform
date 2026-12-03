@@ -1,6 +1,7 @@
 """只读 migration ledger 审计；不创建或修改账本。"""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,10 @@ def audit_ledger_rows(
 
     # 先按真实状态字段分类，避免依赖 SQLAlchemy 异常文本推断 running/failed。
     # 两种状态均必须阻断 adoption；分别输出便于运维采取不同人工恢复流程。
-    running_rows = [row for row in rows if row.get("status") == "running"]
+    running_rows = [
+        row for row in rows
+        if isinstance(row, Mapping) and row.get("status") == "running"
+    ]
     if running_rows:
         revisions = [row.get("revision") for row in running_rows]
         return {
@@ -52,7 +56,10 @@ def audit_ledger_rows(
             "reason": f"migration ledger contains running revision(s): {revisions}",
         }
 
-    failed_rows = [row for row in rows if row.get("status") == "failed"]
+    failed_rows = [
+        row for row in rows
+        if isinstance(row, Mapping) and row.get("status") == "failed"
+    ]
     if failed_rows:
         revisions = [row.get("revision") for row in failed_rows]
         return {
@@ -65,7 +72,8 @@ def audit_ledger_rows(
         }
 
     unknown_status_rows = [
-        row for row in rows if row.get("status") != "applied"
+        row for row in rows
+        if isinstance(row, Mapping) and row.get("status") != "applied"
     ]
     if unknown_status_rows:
         return {
