@@ -149,3 +149,29 @@ PR #330 只关闭了“旧业务库缺少账本时自动创建空账本并重放
 P0 凭据轮换/旧凭据撤销与历史处置（Issue #143）、main Ruleset 服务端强制保护（Issue #226）、生产 SSH 变更与备份恢复演练、旧库 baseline adoption、CPS 真实上下游财务对账、Scheduler fencing、Postback 历史数据审计、全站前端逐角色验收及生产部署健康检查仍未全部取得证据。
 
 **结论：当前 main 的仓库 CI 已全绿，但生产上线尚未完成。**
+
+
+## 11. 2026-12-03 当前发布证据更新（PR #335–#337）
+
+### 11.1 当前 main 与合并后 CI
+
+- 当前 main HEAD：`9af8ac0272a64129e968dec8c0e3db20ae0565b5`（PR #337 合并提交）。
+- PR #335：新增真实 MySQL 8.0 已有账本只读审计测试，验证 valid manifest prefix、checksum drift 与账本数据不被 inspect 修改；已合并。
+- PR #336：视图定义 SHA-256 摘要纳入 schema fingerprint；诊断结果只输出 endpoint host/port，不输出 DSN 认证信息；缺少 SHOW VIEW 可见性时标记视图定义不完整；已合并。
+- PR #337：inspect 输出显式标记 `physical_schema_match_verified=false`、`baseline_adoption_eligible=false` 和实际 `fingerprint_scope`；已合并。
+- PR #337 合并后 main push：Full Audit run `47049128192`、Emergency Security run `47049127852` 均已 completed/success；后端、前端浏览器 E2E、Python 兼容性与安全配置测试全部成功。
+
+### 11.2 当前 migration inventory 的安全边界
+
+- fingerprint 覆盖 tables、columns、indexes、constraints、checks、views；不覆盖 triggers、stored procedures、functions、events。
+- 视图定义不可见时，`view_definitions_complete=false`，必须用具备 SHOW VIEW 权限的只读诊断账号复查。
+- inspect 永远不会把物理 schema 等价标记为已验证，也不会授权 baseline adoption。
+- Issue #332 的受控 baseline adoption 尚未实现。需要在生产等价副本上逐条比对旧库 schema 与 manifest 历史、形成经人工审批的 baseline 后，才能独立实现 adoption。旧生产库仍禁止直接执行 apply。
+
+### 11.3 凭据轮换手册修订
+
+PR #338 正在审查 SSH-only 生产凭据轮换手册，重点修正 systemd Environment 变量名枚举、不同服务 UID 的私钥文件权限方案及 GAM private_key_id 对照。该 PR 尚未合并；更重要的是，文档修订不等于生产凭据已轮换、旧 key 已撤销或 Git 历史已清理。
+
+### 11.4 上线结论
+
+**状态：main 代码持续修复且合并后 CI 全绿；生产上线仍未完成。** 尚缺生产凭据轮换/撤销与历史处置、main Ruleset 服务端强制保护、生产 SSH 迁移与备份恢复演练、旧库 baseline adoption、真实上下游财务对账、Scheduler fencing、全站逐角色验收及生产部署验证。
