@@ -47,10 +47,12 @@ def test_cps_ip_match_supports_exact_ipv4_ipv6_and_cidr():
 class _FakeDb:
     def __init__(self, values):
         self.values = iter(values)
+        self.queries = []
         self.added = []
         self.commits = 0
 
-    async def scalar(self, _query):
+    async def scalar(self, query):
+        self.queries.append(query)
         return next(self.values)
 
     def add(self, row):
@@ -68,6 +70,8 @@ async def test_non_cps_advertiser_returns_none_for_legacy_global_allowlist():
     ) is None
     assert db.added == []
     assert db.commits == 0
+    assert all(query._for_update_arg is not None for query in db.queries)
+    assert db.queries[0]._for_update_arg is not None
 
 
 @pytest.mark.asyncio
@@ -81,6 +85,7 @@ async def test_cps_advertiser_denied_ip_is_audited_and_not_allowed():
     assert db.added[0].advertiser_id == 9
     assert db.added[0].source_ip == "203.0.113.7"
     assert not hasattr(db.added[0], "payload")
+    assert all(query._for_update_arg is not None for query in db.queries)
 
 
 @pytest.mark.asyncio
