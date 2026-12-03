@@ -1396,6 +1396,16 @@ async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
         assert first["database"] == database
         assert first["ledger_present"] is False
         assert first["ledger_rows"] == 0
+        assert first["physical_schema_match_verified"] is False
+        assert first["baseline_adoption_eligible"] is False
+        assert first["fingerprint_scope"] == [
+            "tables",
+            "columns",
+            "indexes",
+            "constraints",
+            "checks",
+            "views",
+        ]
         assert first["schema_fingerprint_sha256"] == second["schema_fingerprint_sha256"]
         assert first["table_count"] == 2
         assert first["endpoint"]["host"] == HOST
