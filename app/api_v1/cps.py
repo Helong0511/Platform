@@ -13,10 +13,12 @@ from app.core.security import require_admin
 from app.core.utils import get_app_now_naive, parse_date_to_app_timezone
 from app.models.models import (
     Advertiser, Publisher, CPSBindingConfig, CPSForwardDecision,
-    PostbackForwardLog, PostbackConversion,
+    PostbackForwardLog, PostbackConversion, CPSInboundIpDeniedLog,
 )
 
 router = APIRouter(dependencies=[Depends(require_admin)])
+
+from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
 
 
 def _positive_id(value, field_name: str) -> int:
@@ -70,6 +72,54 @@ def _serialize(row: CPSBindingConfig) -> dict:
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
+
+
+
+@router.get("/advertisers/{advertiser_id}/inbound-ip-whitelist")
+async def get_advertiser_inbound_ip_whitelist(advertiser_id: int, db: AsyncSession = Depends(get_db)):
+    """读取单个 CPS 上游的入站来源 IP 白名单。"""
+    advertiser = await db.get(Advertiser, advertiser_id)
+    if not advertiser:
+        raise HTTPException(status_code=404, detail="广告主不存在")
+    raw = advertiser.cps_inbound_ip_whitelist or ""
+    return {"success": True, "data": {"advertiser_id": advertiser_id, "allowlist": raw, "entries": parse_cps_ip_allowlist(raw)}}
+
+
+@router.put("/advertisers/{advertiser_id}/inbound-ip-whitelist")
+async def update_advertiser_inbound_ip_whitelist(
+    advertiser_id: int, payload: dict = Body(...), db: AsyncSession = Depends(get_db)
+):
+    """更新单个 CPS 上游的白名单；空字符串代表关闭所有来源（fail-closed）。"""
+    advertiser = await db.get(Advertiser, advertiser_id)
+    if not advertiser:
+        raise HTTPException(status_code=404, detail="广告主不存在")
+    raw = payload.get("allowlist", "")
+    if raw is not None and not isinstance(raw, str):
+        raise HTTPException(status_code=422, detail="allowlist 必须是字符串")
+    try:
+        entries = parse_cps_ip_allowlist(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    advertiser.cps_inbound_ip_whitelist = ",".join(entries)
+    await db.commit()
+    await db.refresh(advertiser)
+    return {"success": True, "data": {"advertiser_id": advertiser_id, "allowlist": advertiser.cps_inbound_ip_whitelist or "", "entries": entries}}
+
+
+@router.get("/advertisers/{advertiser_id}/inbound-ip-denials")
+async def list_advertiser_inbound_ip_denials(
+    advertiser_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+):
+    """查看该上游最近被白名单拒绝的来源 IP；不返回任何回调 payload。"""
+    if not await db.get(Advertiser, advertiser_id):
+        raise HTTPException(status_code=404, detail="广告主不存在")
+    query = select(CPSInboundIpDeniedLog).where(CPSInboundIpDeniedLog.advertiser_id == advertiser_id)
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = (await db.execute(query.order_by(CPSInboundIpDeniedLog.created_at.desc(), CPSInboundIpDeniedLog.id.desc()).offset((page - 1) * page_size).limit(page_size))).scalars().all()
+    return {"success": True, "data": [{"id": row.id, "platform": row.platform, "source_ip": row.source_ip, "deny_reason": row.deny_reason, "created_at": row.created_at.isoformat() if row.created_at else None} for row in rows], "total": int(total or 0), "page": page, "page_size": page_size}
 
 
 @router.get("/bindings")
