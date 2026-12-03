@@ -635,9 +635,6 @@ try {
     await context.close();
   }
 
-    await context.close();
-  }
-
   // 财务统计导出：必须通过带认证的 Axios Blob 下载器，不能依赖 window.open 丢失登录态。
   {
     const { context, page } = await newPage({ width: 1365, height: 900 });
