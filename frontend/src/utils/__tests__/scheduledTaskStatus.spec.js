@@ -1,31 +1,30 @@
 /**
- * 定时任务状态归一化单测
+ * 定时任务状态归一化单测（Node.js 内置测试运行器，无额外依赖）。
  */
-import { describe, expect, it } from 'vitest';
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import {
   isTaskRunning,
   normalizeScheduledTaskRow,
   toBoolFlag,
-} from '../scheduledTaskStatus';
+} from '../scheduledTaskStatus.js';
 
 describe('scheduledTaskStatus', () => {
   it('toBoolFlag 识别常见真值', () => {
-    expect(toBoolFlag(true)).toBe(true);
-    expect(toBoolFlag(1)).toBe(true);
-    expect(toBoolFlag('1')).toBe(true);
-    expect(toBoolFlag('true')).toBe(true);
+    for (const value of [true, 1, '1', 'true']) {
+      assert.equal(toBoolFlag(value), true);
+    }
   });
 
   it('toBoolFlag 识别常见假值', () => {
-    expect(toBoolFlag(false)).toBe(false);
-    expect(toBoolFlag(0)).toBe(false);
-    expect(toBoolFlag('0')).toBe(false);
-    expect(toBoolFlag(null)).toBe(false);
+    for (const value of [false, 0, '0', 'false', null, undefined]) {
+      assert.equal(toBoolFlag(value), false);
+    }
   });
 
   it('isTaskRunning 依赖归一化后的 is_running', () => {
-    expect(isTaskRunning({ is_running: 1 })).toBe(true);
-    expect(isTaskRunning({ is_running: 0 })).toBe(false);
+    assert.equal(isTaskRunning({ is_running: 1 }), true);
+    assert.equal(isTaskRunning({ is_running: 0 }), false);
   });
 
   it('normalizeScheduledTaskRow 输出布尔字段', () => {
@@ -34,7 +33,7 @@ describe('scheduledTaskStatus', () => {
       is_running: 1,
       is_active: 'true',
     });
-    expect(row.is_running).toBe(true);
-    expect(row.is_active).toBe(true);
+    assert.equal(row.is_running, true);
+    assert.equal(row.is_active, true);
   });
 });
