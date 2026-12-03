@@ -67,6 +67,15 @@ def test_view_inventory_is_complete_only_when_every_visible_view_has_a_hash():
     assert _view_definitions_complete([], []) is True
 
 
+def test_schema_inspector_redacts_account_host_identity():
+    from app.db.migrations.schema_inspector import _redacted_account_identity
+
+    assert _redacted_account_identity("app_user@10.0.0.12") == "app_user@redacted"
+    assert _redacted_account_identity("app_user@db.internal") == "app_user@redacted"
+    assert _redacted_account_identity("app_user") == "redacted"
+    assert _redacted_account_identity(None) == "unknown"
+
+
 def test_schema_inspector_redacts_network_endpoint_and_socket_path():
     from sqlalchemy.engine import make_url
 
