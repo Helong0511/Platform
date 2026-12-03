@@ -632,6 +632,26 @@ async def _ensure_ledger_schema(connection) -> None:
     await _verify_ledger_check_semantics(connection)
 
 
+async def _ensure_database_is_safe_for_ledger_bootstrap(connection) -> None:
+    """仅允许在真正空库中自动创建迁移账本；已有业务表的旧库必须先完成显式基线接管。"""
+    existing_tables = (
+        await connection.execute(
+            text(
+                "SELECT TABLE_NAME FROM information_schema.TABLES "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' "
+                "AND TABLE_NAME <> :ledger_table ORDER BY TABLE_NAME LIMIT 10"
+            ),
+            {"ledger_table": _LEDGER_TABLE},
+        )
+    ).scalars().all()
+    if existing_tables:
+        sample = ", ".join(str(name) for name in existing_tables[:5])
+        raise MigrationRunnerError(
+            "检测到已有数据库表但缺少迁移账本；为防止旧库重放历史 DDL，已阻止自动创建空账本。"
+            f"请先完成旧库 schema 诊断与显式 baseline adoption（示例表：{sample}）。"
+        )
+
+
 async def _apply_with_locked_connection(
     connection,
     *,
@@ -639,6 +659,7 @@ async def _apply_with_locked_connection(
     root: Path,
     manifest: tuple[Migration, ...],
     lock_timeout: int,
+    protect_legacy_schema: bool,
 ) -> tuple[str, ...]:
     lock_name = _migration_lock_name(database_name)
     lock_result = await connection.execute(
@@ -690,6 +711,8 @@ async def _apply_with_locked_connection(
                     migration, parsed[migration.revision]
                 )
 
+        if protect_legacy_schema:
+            await _ensure_database_is_safe_for_ledger_bootstrap(connection)
         await _ensure_ledger_schema(connection)
         raw_rows = (
             await connection.execute(
@@ -949,6 +972,9 @@ async def apply_migrations(
                 root=root,
                 manifest=manifest,
                 lock_timeout=lock_timeout,
+                # 生产 CLI 使用仓库默认完整清单；显式自定义迁移集用于受控集成测试/迁移验证，
+                # 允许测试夹具预建目标表，不改变生产默认路径的旧库保护。
+                protect_legacy_schema=migrations is None,
             )
     except (MigrationRunnerError, MigrationManifestError, MigrationSQLParseError):
         raise

@@ -359,6 +359,52 @@ async def test_runner_rejects_wrong_same_name_ledger_table(tmp_path: Path):
         _drop_database(database)
 
 
+@pytest.mark.asyncio
+async def test_apply_rejects_existing_legacy_schema_without_migration_ledger(tmp_path: Path):
+    database = _create_database()
+    try:
+        url = _database_url(database)
+        app_url = _application_database_url(database)
+        with _root_connect(database) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "CREATE TABLE legacy_business_data (id BIGINT NOT NULL PRIMARY KEY)"
+                )
+                cursor.execute(
+                    "INSERT INTO legacy_business_data (id) VALUES (1), (2)"
+                )
+            connection.commit()
+
+        # 使用生产默认 manifest 路径；显式自定义 migrations 是受控测试入口，
+        # 不代表生产 CLI 的旧库保护行为。
+        repository_root = Path(__file__).resolve().parents[1]
+        with pytest.raises(MigrationRunnerError, match="已有数据库表但缺少迁移账本"):
+            await apply_migrations(
+                url,
+                application_database_url=app_url,
+                repository_root=repository_root,
+            )
+
+        with _root_connect(database) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM information_schema.TABLES "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'platform_schema_migrations'",
+                    (database,),
+                )
+                assert cursor.fetchone()[0] == 0
+                cursor.execute(
+                    "SELECT COUNT(*) FROM information_schema.TABLES "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'must_not_run'",
+                    (database,),
+                )
+                assert cursor.fetchone()[0] == 0
+                cursor.execute("SELECT COUNT(*) FROM legacy_business_data")
+                assert cursor.fetchone()[0] == 2
+    finally:
+        _drop_database(database)
+
+
 def test_runner_rejects_reusing_application_database_account():
     url = "mysql+aiomysql://same_user:secret@127.0.0.1:3306/platform"
     with pytest.raises(MigrationRunnerError, match="独立于应用运行账号"):
@@ -369,6 +415,7 @@ def test_runner_rejects_reusing_application_database_account():
 
 
 def test_runner_rejects_migration_target_database_different_from_application():
+
     from app.db.migrations.runner import (
         MigrationRunnerError,
         _ensure_distinct_database_account,
