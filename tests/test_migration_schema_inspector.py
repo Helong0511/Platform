@@ -13,7 +13,23 @@ def test_schema_fingerprint_changes_when_schema_metadata_changes():
     assert schema_fingerprint(before) != schema_fingerprint(after)
 
 
-def test_schema_fingerprint_includes_default_value_without_exposing_it():
-    first = {"columns": [{"name": "token", "default": "secret-a"}]}
-    second = {"columns": [{"name": "token", "default": "secret-b"}]}
+def test_schema_fingerprint_ignores_volatile_innodb_table_estimates():
+    before = {
+        "tables": [
+            {"TABLE_NAME": "orders", "ENGINE": "InnoDB", "TABLE_ROWS": 10,
+             "DATA_LENGTH": 4096, "INDEX_LENGTH": 1024}
+        ]
+    }
+    after = {
+        "tables": [
+            {"TABLE_NAME": "orders", "ENGINE": "InnoDB", "TABLE_ROWS": 99,
+             "DATA_LENGTH": 8192, "INDEX_LENGTH": 2048}
+        ]
+    }
+    assert schema_fingerprint(before) == schema_fingerprint(after)
+
+
+def test_schema_fingerprint_includes_default_value():
+    first = {"columns": [{"name": "token", "default": "default-a"}]}
+    second = {"columns": [{"name": "token", "default": "default-b"}]}
     assert schema_fingerprint(first) != schema_fingerprint(second)
