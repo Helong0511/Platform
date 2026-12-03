@@ -79,3 +79,17 @@ def test_cps_valid_currency_is_normalized_and_source_is_preserved():
         "CNY",
         "upstream_payload",
     )
+
+
+@pytest.mark.parametrize("currency", ["ZZZ", "XXX", "XTS", "XAU", "BOV", "CLF", "HRK", "VEF"])
+def test_cps_persisted_decision_currency_is_rejected_before_dispatch(currency):
+    # Worker 发送阶段必须重新验证持久化决策币种，不能信任历史数据库快照。
+    with pytest.raises(ValueError, match="ISO 4217"):
+        resolve_currency(currency, source="persisted_cps_decision")
+
+
+def test_cps_persisted_decision_currency_keeps_snapshot_source():
+    assert resolve_currency(" cny ", source="upstream_payload") == (
+        "CNY",
+        "upstream_payload",
+    )

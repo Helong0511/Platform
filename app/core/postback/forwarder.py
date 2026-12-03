@@ -536,10 +536,20 @@ class PostbackForwarder:
             source=getattr(conversion, "currency_source", None),
         )
         # 构建转化数据字典
+        # CPS 决策币种是财务快照的一部分；发送前再次校验持久化值，
+        # 防止历史脏数据或人工数据库修改绕过入队时的 ISO 4217 校验。
+        cps_decision_currency = (
+            resolve_currency(
+                cps_decision.currency,
+                source=getattr(cps_decision, "currency_source", None),
+            )[0]
+            if cps_decision is not None
+            else forward_currency
+        )
         conversion_data = {
             'conversion_id': conversion.conversion_id,  # 转化 ID
             'payout': cps_decision.final_amount if cps_decision else conversion.payout,  # CPS 只覆盖该下游的转发金额
-            'currency': cps_decision.currency if cps_decision else forward_currency,  # 金额币种
+            'currency': cps_decision_currency,  # 金额币种
             '_include_zero_payout': bool(cps_decision),
             'event_name': conversion.event_name,  # 事件名称
             'event_value': conversion.event_value,  # 事件值
