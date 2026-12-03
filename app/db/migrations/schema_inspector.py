@@ -96,9 +96,19 @@ def _view_definitions_complete(
 
 def _redacted_endpoint(url) -> dict[str, Any]:
     """返回可关联但不可直接识别内网主机/Socket 路径的端点信息。"""
+    socket_path = url.query.get("unix_socket")
+    if isinstance(socket_path, (tuple, list)):
+        socket_path = socket_path[0] if socket_path else None
+    if socket_path:
+        return {
+            "host": "unix_socket",
+            "host_fingerprint": None,
+            "port": None,
+        }
+
     host = (url.host or "").strip().casefold()
     return {
-        "host": "redacted" if host else "unix_socket",
+        "host": "redacted" if host else "unknown",
         "host_fingerprint": (
             hashlib.sha256(host.encode("utf-8")).hexdigest()[:16] if host else None
         ),
