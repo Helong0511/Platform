@@ -614,6 +614,27 @@ try {
       assert.equal(new URL(page.url()).pathname, route.path, `管理页面深链接错误：${route.path}`);
     }
 
+    const adDataRoutes = [
+      { path: '/app/ad-data/daily-report', selector: '.daily-report-container' },
+      { path: '/app/ad-data/daily-report/country', selector: '.daily-report-container' },
+      { path: '/app/ad-data/daily-report/ad-unit', selector: '.daily-report-container' },
+      { path: '/app/ad-data/detail-report', selector: '.daily-report-container' },
+      { path: '/app/ad-data/tb-search-data', selector: '.ad-data-container' },
+      { path: '/app/admin/ad-data-rows', selector: '.ad-data-container' },
+      { path: '/app/admin/ad-data-health', selector: '.ad-data-health-page' },
+      { path: '/app/admin/import-training', selector: '.ml-model-management' },
+    ];
+
+    for (const route of adDataRoutes) {
+      await page.goto(baseURL + route.path);
+      await page.waitForURL(`**${route.path}`, { timeout: 10000 });
+      await page.locator(route.selector).waitFor({ timeout: 10000 });
+      assert.equal(new URL(page.url()).pathname, route.path, `广告数据页面深链接错误：${route.path}`);
+    }
+
+    await context.close();
+  }
+
     await context.close();
   }
 
@@ -714,7 +735,7 @@ try {
   }
 
   assert.deepEqual(failures, [], '浏览器页面发生未捕获异常');
-  process.stdout.write('Browser E2E passed: login validation, core and system admin route smoke matrices, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
+  process.stdout.write('Browser E2E passed: login validation, core/system admin and ad-data route smoke matrices, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
 } finally {
   await browser.close();
 }
