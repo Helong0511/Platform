@@ -249,6 +249,8 @@ jobs:
           }
           NODE
       - run: npm run lint
+      - name: Run frontend unit tests
+        run: npm test
       - run: npm run build
       - name: Install pinned Playwright browser runner
         run: |
