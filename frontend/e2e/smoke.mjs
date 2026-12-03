@@ -604,6 +604,11 @@ try {
       await page.locator('.desktop-sidebar .el-menu-item').filter({ hasText: 'Postback管理' }).count(),
       0
     );
+
+    // 会话管理是管理员系统功能：客户即使直接输入 URL 也必须被守卫拦截。
+    await page.goto(baseURL + '/app/admin/sessions');
+    await page.waitForURL('**/app/admin/conversion-summary', { timeout: 10000 });
+    assert.equal(new URL(page.url()).pathname, '/app/admin/conversion-summary');
     await context.close();
   }
 
