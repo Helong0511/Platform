@@ -1,6 +1,7 @@
 """只读 migration ledger 审计；不创建或修改账本。"""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,52 @@ def audit_ledger_rows(
             "reason": "migration ledger exists but contains no applied history",
         }
 
+    # 先按真实状态字段分类，避免依赖 SQLAlchemy 异常文本推断 running/failed。
+    # 两种状态均必须阻断 adoption；分别输出便于运维采取不同人工恢复流程。
+    running_rows = [
+        row for row in rows
+        if isinstance(row, Mapping) and row.get("status") == "running"
+    ]
+    if running_rows:
+        revisions = [row.get("revision") for row in running_rows]
+        return {
+            "state": "running_revision",
+            "blocked": True,
+            "applied_revision_count": None,
+            "pending_revision_count": None,
+            "pending_revisions": [],
+            "reason": f"migration ledger contains running revision(s): {revisions}",
+        }
+
+    failed_rows = [
+        row for row in rows
+        if isinstance(row, Mapping) and row.get("status") == "failed"
+    ]
+    if failed_rows:
+        revisions = [row.get("revision") for row in failed_rows]
+        return {
+            "state": "failed_revision",
+            "blocked": True,
+            "applied_revision_count": None,
+            "pending_revision_count": None,
+            "pending_revisions": [],
+            "reason": f"migration ledger contains failed revision(s): {revisions}",
+        }
+
+    unknown_status_rows = [
+        row for row in rows
+        if isinstance(row, Mapping) and row.get("status") != "applied"
+    ]
+    if unknown_status_rows:
+        return {
+            "state": "invalid",
+            "blocked": True,
+            "applied_revision_count": None,
+            "pending_revision_count": None,
+            "pending_revisions": [],
+            "reason": "migration ledger contains an unsupported status value",
+        }
+
     try:
         applied = validate_ledger_rows(
             rows,
@@ -55,8 +102,6 @@ def audit_ledger_rows(
             state = "checksum_drift"
         elif "contiguous manifest prefix" in message or "execution_order" in message:
             state = "non_contiguous_history"
-        elif "status=" in message or "status='" in message or "running" in message:
-            state = "incomplete_revision"
         else:
             state = "invalid"
         return {

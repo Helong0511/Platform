@@ -64,17 +64,34 @@ def test_valid_prefix_reports_pending_revisions(tmp_path):
     assert audit["pending_revisions"] == [manifest[1].revision]
 
 
-def test_running_and_failed_ledger_rows_are_blocked(tmp_path):
+def test_running_and_failed_ledger_rows_have_distinct_blocked_states(tmp_path):
     manifest = _manifest(tmp_path)
-    for status in ("running", "failed"):
+    for status, expected_state in (
+        ("running", "running_revision"),
+        ("failed", "failed_revision"),
+    ):
         audit = audit_ledger_rows(
             [_row(manifest[0].revision, manifest[0].sha256, status=status)],
             ledger_present=True,
             repository_root=tmp_path,
             migrations=manifest,
         )
-        assert audit["state"] == "incomplete_revision"
+        assert audit["state"] == expected_state
         assert audit["blocked"] is True
+        assert audit["applied_revision_count"] is None
+        assert audit["pending_revision_count"] is None
+
+
+def test_unknown_ledger_status_is_invalid_and_blocked(tmp_path):
+    manifest = _manifest(tmp_path)
+    audit = audit_ledger_rows(
+        [_row(manifest[0].revision, manifest[0].sha256, status="unknown")],
+        ledger_present=True,
+        repository_root=tmp_path,
+        migrations=manifest,
+    )
+    assert audit["state"] == "invalid"
+    assert audit["blocked"] is True
 
 
 def test_checksum_drift_is_classified_and_blocked(tmp_path):
