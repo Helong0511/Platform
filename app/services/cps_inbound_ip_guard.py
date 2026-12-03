@@ -49,7 +49,7 @@ def cps_ip_is_allowed(source_ip: Optional[str], allowlist: Optional[str]) -> boo
 
 async def validate_cps_advertiser_source_ip(
     *, db: AsyncSession, advertiser_id: int, platform: str, source_ip: Optional[str]
-) -> bool:
+) -> Optional[bool]:
     """CPS 上游专属白名单；拒绝请求只写安全元数据，不进入待审批或转化流水线。"""
     is_cps_bound = await db.scalar(
         select(CPSBindingConfig.id)
