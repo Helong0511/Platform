@@ -122,3 +122,30 @@ PR #330 只关闭了“旧业务库缺少账本时自动创建空账本并重放
 - 仓库当前 main 的两条合并后 CI 已全绿。
 - 生产上线状态不变：仍未取得生产 SSH 执行证据、生产 schema 只读诊断、备份恢复演练、凭据轮换撤销、main Ruleset 强制保护、CPS 真实下游对账、Scheduler fencing 与全站前端验收证据。
 - **结论：代码基线继续前进，生产上线仍被阻断。**
+
+
+## 10. 2026-12-03 后续核验补记（PR #333、#334）
+
+本节更新当前证据；前述旧 SHA/run ID 均保留为历史记录。
+
+### 10.1 当前 main 基线与 CI
+
+- 当前 main HEAD：`cdc99b4d6e55548ecc7edb15dedeb2caf72104e5`（PR #334 合并提交）。
+- PR #333 已合并：只读 MySQL schema inventory、稳定 schema fingerprint、只读 inspect CLI 与真实 MySQL 结构只读测试。
+- PR #334 已合并：inspect 同时读取并审计现有 migration ledger 历史；缺失/空账本、有效连续前缀、checksum 漂移、非连续历史、running/failed、不可读取等状态分类并 fail closed。
+- PR #334 合并后 main push：Full Audit run `47047024557`、Emergency Security run `47047024562` 均已 completed/success。
+- Full Audit：backend、frontend、Python 3.10 / 3.11 / 3.13 Telegram dependency compatibility、Python 3.13 password hash compatibility 均成功。
+- Emergency Security：backend security configuration tests、frontend lint/build 均成功。
+
+### 10.2 Migration 旧库接管状态
+
+- 只读 inspect 能盘点 schema 元数据并计算 fingerprint；ledger audit 能校验 manifest revision 连续性与 checksum。
+- 这两项能力**仍不等于旧生产 schema baseline 已被验证**。ledger current 仅代表账本历史与当前 manifest 一致，不能证明物理 schema 与历史 migration SQL 完全一致。
+- Issue #332 的受控 baseline adoption 尚未实现；生产旧库仍禁止直接执行 apply，禁止用包含 DROP 的 `sql/platform.sql` 覆盖。
+- 后续新增真实 MySQL 测试正在验证“已有 ledger”的只读读取、valid-prefix 分类、checksum drift 分类，以及 inspect 不修改账本。该测试通过并合并前，不把此项视为完成。
+
+### 10.3 仍然阻断生产上线
+
+P0 凭据轮换/旧凭据撤销与历史处置（Issue #143）、main Ruleset 服务端强制保护（Issue #226）、生产 SSH 变更与备份恢复演练、旧库 baseline adoption、CPS 真实上下游财务对账、Scheduler fencing、Postback 历史数据审计、全站前端逐角色验收及生产部署健康检查仍未全部取得证据。
+
+**结论：当前 main 的仓库 CI 已全绿，但生产上线尚未完成。**
