@@ -127,6 +127,17 @@ def _hashed_definitions_complete(
     return all(row.get(hash_field) is not None for row in rows)
 
 
+def _redacted_account_identity(value: Any) -> str:
+    """仅保留 MySQL 账号名；脱敏 CURRENT_USER() 中的来源主机部分。"""
+    if not isinstance(value, str) or not value.strip():
+        return "unknown"
+    account = value.strip()
+    username, separator, _host = account.partition("@")
+    if not separator:
+        return "redacted"
+    return f"{username}@redacted" if username else "redacted"
+
+
 def _redacted_endpoint(url) -> dict[str, Any]:
     """返回可关联但不可直接识别内网主机/Socket 路径的端点信息。"""
     socket_path = url.query.get("unix_socket")
@@ -250,7 +261,7 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                     "server_version": identity["server_version"],
                     "charset": identity["charset_name"],
                     "collation": identity["collation_name"],
-                    "account": identity["account_identity"],
+                    "account": _redacted_account_identity(identity["account_identity"]),
                     "endpoint": _redacted_endpoint(url),
                     "view_definitions_complete": view_definitions_complete,
                     "table_count": sum(
