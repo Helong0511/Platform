@@ -120,3 +120,4 @@ async def test_cps_binding_config_lookup_uses_current_locking_read():
     assert result == 0
     assert len(db.queries) == 2
     assert db.queries[1]._for_update_arg is not None
+    assert db.queries[1]._execution_options.get("populate_existing") is True
