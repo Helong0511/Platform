@@ -20,9 +20,13 @@
 
     UNIT='实际服务名.service'
     sudo systemctl show "$UNIT" -p FragmentPath -p User -p Group -p WorkingDirectory -p EnvironmentFiles -p LoadCredential -p LoadCredentialEncrypted
-    sudo systemctl show "$UNIT" -p Environment --value | tr ' ' '\n' | sed 's/=.*//' | sort -u
 
-第二条只输出环境变量名称。重点核对 PRODUCTION_ENV、JWT_ALGORITHM、RSA_PRIVATE_KEY_PATH、RSA_PUBLIC_KEY_PATH、RSA_PRIVATE_KEY、RSA_PUBLIC_KEY、CREDENTIALS_DIRECTORY 是否存在，绝不回显值。
+下面的变量名枚举命令只输出环境变量名称。重点核对 PRODUCTION_ENV、JWT_ALGORITHM、RSA_PRIVATE_KEY_PATH、RSA_PUBLIC_KEY_PATH、RSA_PRIVATE_KEY、RSA_PUBLIC_KEY、CREDENTIALS_DIRECTORY 是否存在，绝不回显值。不要用 `tr ' ' '\n'` 拆分 Environment 字符串，因为带空格的值可能被拆成额外片段。可在管道内解析并只打印键名：
+
+    sudo systemctl show "$UNIT" -p Environment --value |
+      python3 -c 'import shlex,sys; print("\n".join(sorted({item.split("=",1)[0] for item in shlex.split(sys.stdin.read()) if "=" in item})))'
+
+该命令不会把环境变量值打印到终端；EnvironmentFiles 路径仍需单独检查，读取文件时也只能输出键名。
 
 本仓库当前 JWT 使用 RS256 单一私钥签名、单一公钥验签，没有 kid/多公钥 key ring。换钥后旧 access/refresh token 将不能由新公钥验签，用户需要重新登录。生产环境 RSA 密钥路径必须为绝对路径且位于仓库外；私钥权限不得向 group/other 开放；生产缺失密钥时 fail-closed。
 
@@ -30,7 +34,7 @@
 
 先确认 API、scheduler、后台 worker 的运行账号。以下以 www-data 为例；若实际账号不同，必须调整属组与访问权限。
 
-    sudo install -d -o root -g www-data -m 0750 /etc/platform/credentials
+    sudo install -d -o root -g root -m 0711 /etc/platform/credentials
     sudo sh -c 'umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out /etc/platform/credentials/jwt_private_2026.pem'
     sudo openssl pkey -in /etc/platform/credentials/jwt_private_2026.pem -pubout -out /etc/platform/credentials/jwt_public_2026.pem
     sudo chown www-data:www-data /etc/platform/credentials/jwt_private_2026.pem
@@ -38,7 +42,19 @@
     sudo chmod 0600 /etc/platform/credentials/jwt_private_2026.pem
     sudo chmod 0644 /etc/platform/credentials/jwt_public_2026.pem
 
-示例中私钥归 API/scheduler 实际运行账号 www-data 所有，权限为 0600；目录由 root 管理并通过 www-data 组授予遍历权限。必须先核实真实运行账号：若 API 与 scheduler 运行账号不同，应建立专用凭据组并单独设计访问控制，不能简单把私钥改成组可读，因为当前代码明确拒绝任何 group/other 权限位（mode & 0077 必须为 0）。目录必须阻止非授权用户遍历。密钥不得存放在 /data/Platform 仓库目录中。
+示例中私钥归 API/scheduler 实际运行账号 www-data 所有，权限为 0600；顶层目录由 root:root 持有并设为 0711（仅允许已知路径遍历，不允许列目录或写入）；必须先核实每个 unit 的真实运行 UID/GID。若 API 与 scheduler 使用不同 UID，不要建立“共享组可读私钥”方案：当前代码要求私钥文件任何 group/other 权限位均为 0（mode & 0077 必须为 0），组可读会被拒绝。应在服务器本机为每个不同运行 UID 分别安装同一密钥对的独立副本，私钥文件分别归对应服务 UID 所有并设为 0400（或 0600），父目录由 root 持有、对应服务组仅有遍历权限且无写权限；每个 systemd unit 指向自己的绝对路径。相同 UID 的多个服务可以共用该 UID 的副本。不要让服务账号拥有父目录写权限，避免其替换密钥文件。密钥不得存放在 /data/Platform 仓库目录中。
+
+不同 UID 的服务按以下模板分别执行（先用 `id "$SERVICE_USER"` 确认用户确实属于 `SERVICE_GROUP`；每个服务使用独立目录和路径）：
+
+    SERVICE_USER='实际服务用户'
+    SERVICE_GROUP='该服务的专用组或主组'
+    SERVICE_DIR="/etc/platform/credentials/实际服务名"
+    sudo install -d -o root -g "$SERVICE_GROUP" -m 0710 "$SERVICE_DIR"
+    sudo install -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0400 /root/jwt_private_new.pem "$SERVICE_DIR/jwt_private.pem"
+    sudo install -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0400 /root/jwt_public_new.pem "$SERVICE_DIR/jwt_public.pem"
+    sudo stat -c '%a %U:%G %n' "$SERVICE_DIR" "$SERVICE_DIR/jwt_private.pem" "$SERVICE_DIR/jwt_public.pem"
+
+目录 0710 表示 root 可管理目录，服务组只有遍历权限、不能列目录或写入；密钥文件 0400 仅服务 UID 可读且不可写。完成后分别配置每个 unit 的 RSA_PRIVATE_KEY_PATH / RSA_PUBLIC_KEY_PATH，重启并逐个验证。不要把 SERVICE_USER 或 SERVICE_GROUP 未确认的占位值直接复制执行。
 
 验证新公私钥配对，只输出公钥指纹：
 
@@ -91,7 +107,8 @@
       [ -f "$f" ] || continue
       SA_EMAIL=$(sudo jq -r '.client_email' "$f")
       PROJECT_ID=$(sudo jq -r '.project_id' "$f")
-      printf '检查服务账号：%s（项目：%s）\n' "$SA_EMAIL" "$PROJECT_ID"
+      KEY_ID=$(sudo jq -r '.private_key_id' "$f")
+      printf '检查服务账号：%s（项目：%s，Key ID：%s）\n' "$SA_EMAIL" "$PROJECT_ID" "$KEY_ID"
       gcloud iam service-accounts keys list --iam-account="$SA_EMAIL" --project="$PROJECT_ID" --managed-by=user --format='table(name.basename(),validAfterTime,validBeforeTime,disabled)'
     done
 
