@@ -119,6 +119,14 @@ def _view_definitions_complete(
     )
 
 
+def _hashed_definitions_complete(
+    rows: list[dict[str, Any]],
+    hash_field: str,
+) -> bool:
+    """拒绝把可见但无定义摘要的触发器/例程/事件当作完整指纹。"""
+    return all(row.get(hash_field) is not None for row in rows)
+
+
 def _redacted_endpoint(url) -> dict[str, Any]:
     """返回可关联但不可直接识别内网主机/Socket 路径的端点信息。"""
     socket_path = url.query.get("unix_socket")
@@ -229,6 +237,14 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                 view_definitions_complete = _view_definitions_complete(
                     table_rows, inventory["views"]
                 )
+                extended_definition_hashes_complete = all(
+                    _hashed_definitions_complete(inventory[section], hash_field)
+                    for section, hash_field in (
+                        ("triggers", "ACTION_STATEMENT_SHA256"),
+                        ("routines", "ROUTINE_DEFINITION_SHA256"),
+                        ("events", "EVENT_DEFINITION_SHA256"),
+                    )
+                )
                 return {
                     "database": identity["database_name"],
                     "server_version": identity["server_version"],
@@ -272,6 +288,7 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                     # information_schema 会按账号权限过滤对象；当前 inspect
                     # 尚未证明触发器/例程/事件的元数据可见性完整，因此绝不授权 adoption。
                     "extended_object_visibility_verified": False,
+                    "extended_definition_hashes_complete": extended_definition_hashes_complete,
                     "physical_schema_match_verified": False,
                     "baseline_adoption_eligible": False,
                     "metadata": {
@@ -301,6 +318,11 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                             []
                             if view_definitions_complete
                             else ["视图数量或定义摘要不完整；指纹不完整，必须使用具备 SHOW VIEW 权限的只读诊断账号复查。"]
+                        ),
+                        *(
+                            []
+                            if extended_definition_hashes_complete
+                            else ["触发器/例程/事件存在 NULL 定义摘要；扩展对象指纹不完整，必须使用具备相应元数据权限的只读诊断账号复查。"]
                         ),
                     ],
                 }
