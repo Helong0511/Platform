@@ -1,0 +1,182 @@
+"""只读 MySQL schema inventory 与稳定指纹。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.db.migrations.runner import MigrationRunnerError
+
+
+_QUERIES = {
+    "tables": """
+        SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_COLLATION,
+               TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH, CREATE_OPTIONS
+        FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE()
+        ORDER BY TABLE_NAME
+    """,
+    "columns": """
+        SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE,
+               IS_NULLABLE, COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION,
+               CHARACTER_SET_NAME, COLLATION_NAME
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+        ORDER BY TABLE_NAME, ORDINAL_POSITION
+    """,
+    "indexes": """
+        SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX,
+               COLUMN_NAME, COLLATION, SUB_PART, NULLABLE, INDEX_TYPE
+        FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE()
+        ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX
+    """,
+    "constraints": """
+        SELECT tc.TABLE_NAME, tc.CONSTRAINT_NAME, tc.CONSTRAINT_TYPE,
+               kcu.COLUMN_NAME, kcu.ORDINAL_POSITION,
+               kcu.REFERENCED_TABLE_NAME, kcu.REFERENCED_COLUMN_NAME
+        FROM information_schema.TABLE_CONSTRAINTS AS tc
+        LEFT JOIN information_schema.KEY_COLUMN_USAGE AS kcu
+          ON kcu.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+         AND kcu.TABLE_NAME = tc.TABLE_NAME
+         AND kcu.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+        WHERE tc.CONSTRAINT_SCHEMA = DATABASE()
+        ORDER BY tc.TABLE_NAME, tc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION
+    """,
+    "checks": """
+        SELECT tc.TABLE_NAME, tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
+        FROM information_schema.TABLE_CONSTRAINTS AS tc
+        JOIN information_schema.CHECK_CONSTRAINTS AS cc
+          ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+         AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+        WHERE tc.CONSTRAINT_SCHEMA = DATABASE()
+          AND tc.CONSTRAINT_TYPE = 'CHECK'
+        ORDER BY tc.TABLE_NAME, tc.CONSTRAINT_NAME
+    """,
+}
+
+
+def _json_value(value: Any) -> Any:
+    """将驱动返回值规范化为稳定 JSON 类型。"""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
+
+def schema_fingerprint(inventory: dict[str, list[dict[str, Any]]]) -> str:
+    """对完整元数据计算稳定 SHA-256；不输出列默认值等潜在敏感内容。"""
+    canonical = {
+        section: [
+            {key: _json_value(value) for key, value in sorted(row.items())}
+            for row in rows
+        ]
+        for section, rows in sorted(inventory.items())
+    }
+    payload = json.dumps(
+        canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
+    """以只读事务采集 schema 元数据；不创建对象、不读取业务行、不修改账本。"""
+    url = make_url(database_url)
+    if url.get_backend_name() != "mysql" or not url.database:
+        raise MigrationRunnerError("schema inspect 只支持明确指定数据库名的 MySQL DSN")
+
+    engine = create_async_engine(url, echo=False, pool_pre_ping=False)
+    try:
+        async with engine.connect() as connection:
+            await connection.exec_driver_sql("SET SESSION TRANSACTION READ ONLY")
+            await connection.commit()
+            async with connection.begin():
+                identity = (
+                    await connection.execute(
+                        text(
+                            "SELECT DATABASE() AS database_name, "
+                            "@@version AS server_version, "
+                            "@@character_set_database AS charset_name, "
+                            "@@collation_database AS collation_name, "
+                            "CURRENT_USER() AS account_identity"
+                        )
+                    )
+                ).mappings().one()
+                inventory: dict[str, list[dict[str, Any]]] = {}
+                for section, statement in _QUERIES.items():
+                    result = await connection.execute(text(statement))
+                    inventory[section] = [
+                        dict(row) for row in result.mappings().all()
+                    ]
+                ledger = await connection.scalar(
+                    text(
+                        "SELECT COUNT(*) FROM information_schema.TABLES "
+                        "WHERE TABLE_SCHEMA = DATABASE() "
+                        "AND TABLE_NAME = 'platform_schema_migrations' "
+                        "AND TABLE_TYPE = 'BASE TABLE'"
+                    )
+                )
+                ledger_rows = 0
+                if ledger:
+                    ledger_rows = int(
+                        await connection.scalar(
+                            text("SELECT COUNT(*) FROM platform_schema_migrations")
+                        )
+                        or 0
+                    )
+                fingerprint = schema_fingerprint(inventory)
+                table_rows = inventory["tables"]
+                return {
+                    "database": identity["database_name"],
+                    "server_version": identity["server_version"],
+                    "charset": identity["charset_name"],
+                    "collation": identity["collation_name"],
+                    "account": identity["account_identity"],
+                    "table_count": sum(
+                        1 for row in table_rows if row["TABLE_TYPE"] == "BASE TABLE"
+                    ),
+                    "view_count": sum(
+                        1 for row in table_rows if row["TABLE_TYPE"] == "VIEW"
+                    ),
+                    "estimated_rows": sum(
+                        int(row["TABLE_ROWS"] or 0)
+                        for row in table_rows
+                        if row["TABLE_TYPE"] == "BASE TABLE"
+                    ),
+                    "data_bytes": sum(
+                        int(row["DATA_LENGTH"] or 0) for row in table_rows
+                    ),
+                    "index_bytes": sum(
+                        int(row["INDEX_LENGTH"] or 0) for row in table_rows
+                    ),
+                    "ledger_present": bool(ledger),
+                    "ledger_rows": ledger_rows,
+                    "schema_fingerprint_sha256": fingerprint,
+                    "metadata": {
+                        "tables": table_rows,
+                        "columns": [
+                            {
+                                key: value
+                                for key, value in row.items()
+                                if key != "COLUMN_DEFAULT"
+                            }
+                            for row in inventory["columns"]
+                        ],
+                        "indexes": inventory["indexes"],
+                        "constraints": inventory["constraints"],
+                        "checks": inventory["checks"],
+                    },
+                    "warnings": [
+                        "TABLE_ROWS 是 InnoDB 估算值，不是精确业务记录数。",
+                        "指纹覆盖列默认值等完整元数据；输出中不显示列默认值。",
+                        "指纹仅表示当前采集的 schema 元数据，不代表 migration 历史已验证。",
+                    ],
+                }
+    finally:
+        await engine.dispose()
