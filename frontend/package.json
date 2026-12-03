@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint --ext .js,.vue src --quiet",
+    "test": "node --test src/utils/__tests__/*.spec.js",
     "audit": "npm audit",
     "audit:production": "npm audit --omit=dev"
   },
