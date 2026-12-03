@@ -829,3 +829,21 @@ ORDER BY id;
 
 - 对历史转化记录的币种归因必须独立处理；确认 Offer 当前配置币种，不代表可以回写或重算历史 Postback、扣减日志和转发记录。
 - 隔离 MySQL 集成测试验证同一迁移把存量 Offer 标为 `legacy_unknown`、原 PO 金额保持不变，并验证迁移后新建 Offer 仍为 `USD / system_fallback_usd`；扣减单元测试验证 `legacy_unknown` Offer 在金额决策前拒绝处理。CI 未通过前不得将这些测试描述为已验证。
+
+
+## 2026-12-03：旧库只读 Schema Inventory（诊断阶段）
+
+新增只读诊断入口：
+
+```bash
+python -m app.db.migrations inspect
+```
+
+- 使用 systemd `LoadCredential` 提供的 `application-database-url`；手工环境使用 `DATABASE_URL` / `SQLALCHEMY_DATABASE_URI`。不会读取高权限 `MIGRATION_DATABASE_URL`。
+- 只接受明确指定数据库名的 MySQL DSN。连接会设置后续事务为 READ ONLY，再读取 `information_schema` 中的表、视图、列、索引、主键/唯一键/外键/CHECK 约束，以及服务端版本、字符集、排序规则和 migration ledger 是否存在。
+- 输出稳定 SHA-256 schema fingerprint。指纹包括结构元数据（包括列默认值），但不会明文输出列默认值或 DSN；InnoDB 的 `TABLE_ROWS`、`DATA_LENGTH`、`INDEX_LENGTH` 等易变估算值不参与指纹。
+- `TABLE_ROWS` 只是 InnoDB 估算，不是精确业务行数；本命令不读取业务表记录，也不验证 migration 文件历史、数据约束或应用兼容性。
+- 该命令不创建 ledger、不执行 DDL/DML、不 adoption baseline、不调用 `apply`。其指纹只能作为人工 schema 对照材料，不能单独作为旧库接管审批依据。
+- 若要诊断生产库，先由 DBA 确认应用账号具备所需的只读元数据可见性；优先在只读副本执行。将完整 JSON 输出按内部敏感数据管理，不要提交公开 issue 或粘贴到公开日志。
+
+**禁止事项仍然有效：**旧库没有 ledger 时不得直接运行 `apply`；不得用 `sql/platform.sql` 覆盖现有库；baseline adoption 必须另行设计、审核、测试并经过明确人工批准。
