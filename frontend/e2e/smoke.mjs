@@ -623,6 +623,17 @@ try {
       assert.equal(new URL(page.url()).pathname, route.path, `管理页面深链接错误：${route.path}`);
     }
 
+    const redirectRoutes = [
+      { path: '/app/admin/conversion-log', expected: '/app/admin/postback' },
+      { path: '/app/ad-data', expected: '/app/ad-data/detail-report' },
+      { path: '/app/ad-data/daily-report/ad-unit-country', expected: '/app/ad-data/detail-report' },
+    ];
+    for (const route of redirectRoutes) {
+      await page.goto(baseURL + route.path);
+      await page.waitForURL(`**${route.expected}`, { timeout: 10000 });
+      assert.equal(new URL(page.url()).pathname, route.expected, `路由重定向错误：${route.path}`);
+    }
+
     const adDataRoutes = [
       { path: '/app/ad-data/daily-report', selector: '.daily-report-container' },
       { path: '/app/ad-data/daily-report/country', selector: '.daily-report-container' },
@@ -741,7 +752,7 @@ try {
   }
 
   assert.deepEqual(failures, [], '浏览器页面发生未捕获异常');
-  process.stdout.write('Browser E2E passed: login validation, core/system/admin-operations and ad-data route smoke matrices, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
+  process.stdout.write('Browser E2E passed: login validation, core/system/admin-operations/ad-data route and redirect matrices, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
 } finally {
   await browser.close();
 }
