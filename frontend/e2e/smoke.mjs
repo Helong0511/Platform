@@ -374,6 +374,45 @@ const mockApi = async (page) => {
       return;
     }
 
+    if (normalizedPath === '/api/v1/monitoring/metrics' && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        headers,
+        body: JSON.stringify({
+          code: 200,
+          message: 'success',
+          data: {
+            api: {
+              qps: 0,
+              average_duration: 0,
+              error_rate: 0,
+              request_count: 0,
+              percentiles: { p50: 0, p90: 0, p95: 0, p99: 0 }
+            },
+            resources: {
+              cpu: { current: 0, min: 0, max: 0 },
+              memory: { current: 0, min: 0, max: 0 },
+              disk: { current: 0, min: 0, max: 0 },
+              logs: {
+                usage_mb: 0,
+                soft_limit_mb: 2048,
+                hard_limit_mb: 4096,
+                usage_percent_soft: 0,
+                soft_limit_hit: false,
+                hard_limit_hit: false,
+                queue_dropped_delta: 0,
+                queue_usage_ratio: 0
+              }
+            },
+            slow_requests: [],
+            alerts: [],
+            paths: []
+          }
+        })
+      });
+      return;
+    }
+
     if (pathname.endsWith('/dashboard/stats')) {
       await route.fulfill({
         status: 200,
