@@ -1,6 +1,4 @@
 """CPS 上游独立 IP 白名单解析与匹配测试。"""
-from types import SimpleNamespace
-
 import pytest
 
 from app.services.cps_inbound_ip_guard import (
