@@ -73,14 +73,21 @@ describe('routeAccessPolicy', () => {
     assert.equal(evaluateRouteAccess({ requiresClientAccess: true }, admin).reason, 'client_only');
   });
 
-  it('非严格布尔真值不应授予 Publisher 或 API 权限', () => {
-    const malformedClient = {
+  it('Publisher 关联字段使用严格布尔值，API enabled 保持历史 truthy 兼容', () => {
+    const compatibilityClient = {
       isAdmin: false,
       userInfo: { has_publisher: 'true', api_enabled: 1 },
     };
-    assert.equal(hasPublisherAccess(malformedClient.userInfo), false);
-    assert.equal(evaluateRouteAccess({ requiresPublisher: true }, malformedClient).allowed, false);
-    assert.equal(evaluateRouteAccess({ requiresApiEnabled: true }, malformedClient).allowed, false);
+    assert.equal(hasPublisherAccess(compatibilityClient.userInfo), false);
+    assert.equal(evaluateRouteAccess({ requiresPublisher: true }, compatibilityClient).allowed, false);
+    assert.equal(evaluateRouteAccess({ requiresApiEnabled: true }, compatibilityClient).allowed, true);
+    assert.equal(
+      evaluateRouteAccess(
+        { requiresApiEnabled: true },
+        { isAdmin: false, userInfo: { api_enabled: 0 } },
+      ).allowed,
+      false,
+    );
   });
 
   it('无角色要求的路由保持可访问', () => {
