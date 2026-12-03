@@ -42,6 +42,7 @@ class AdvertiserUpdate(BaseModel):
     email: Optional[str] = Field(None, max_length=255, description="邮箱")
     mobile: Optional[str] = Field(None, max_length=20, description="手机号")
     advertiser_params: Optional[str] = Field(None, description="广告主参数")
+    cps_inbound_ip_whitelist: Optional[str] = Field(None, max_length=2048, description="CPS 入站 IP/CIDR 白名单，英文逗号分隔")
     is_active: Optional[bool] = Field(None, description="是否激活")
 
 
