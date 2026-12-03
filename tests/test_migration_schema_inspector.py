@@ -120,3 +120,15 @@ def test_extended_schema_inventory_queries_hash_definitions_without_returning_so
         assert section in _QUERIES
         assert hash_column in _QUERIES[section]
         assert "information_schema." in _QUERIES[section]
+
+
+def test_extended_definition_hash_completeness_fails_closed_on_null_hash():
+    from app.db.migrations.schema_inspector import _hashed_definitions_complete
+
+    assert _hashed_definitions_complete([], "definition_hash") is True
+    assert _hashed_definitions_complete(
+        [{"definition_hash": "a" * 64}], "definition_hash"
+    ) is True
+    assert _hashed_definitions_complete(
+        [{"definition_hash": None}], "definition_hash"
+    ) is False
