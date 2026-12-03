@@ -7,10 +7,12 @@ import json
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.db.migrations.runner import MigrationRunnerError
+from app.db.migrations.ledger_audit import audit_ledger_rows
 
 
 _QUERIES = {
@@ -127,14 +129,32 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                         "AND TABLE_TYPE = 'BASE TABLE'"
                     )
                 )
-                ledger_rows = 0
+                ledger_rows: list[dict[str, Any]] = []
                 if ledger:
-                    ledger_rows = int(
-                        await connection.scalar(
-                            text("SELECT COUNT(*) FROM platform_schema_migrations")
+                    try:
+                        result = await connection.execute(
+                            text(
+                                "SELECT revision, checksum, status, execution_order, "
+                                "started_at, applied_at, error_type "
+                                "FROM platform_schema_migrations ORDER BY execution_order"
+                            )
                         )
-                        or 0
-                    )
+                        ledger_rows = [dict(row) for row in result.mappings().all()]
+                        ledger_audit = audit_ledger_rows(
+                            ledger_rows,
+                            ledger_present=True,
+                        )
+                    except SQLAlchemyError as exc:
+                        ledger_audit = {
+                            "state": "unreadable",
+                            "blocked": True,
+                            "applied_revision_count": None,
+                            "pending_revision_count": None,
+                            "pending_revisions": [],
+                            "reason": f"ledger schema or read permission is incompatible ({type(exc).__name__})",
+                        }
+                else:
+                    ledger_audit = audit_ledger_rows([], ledger_present=False)
                 fingerprint = schema_fingerprint(inventory)
                 table_rows = inventory["tables"]
                 return {
@@ -161,7 +181,8 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                         int(row["INDEX_LENGTH"] or 0) for row in table_rows
                     ),
                     "ledger_present": bool(ledger),
-                    "ledger_rows": ledger_rows,
+                    "ledger_rows": len(ledger_rows),
+                    "ledger_audit": ledger_audit,
                     "schema_fingerprint_sha256": fingerprint,
                     "metadata": {
                         "tables": table_rows,
