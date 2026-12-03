@@ -200,3 +200,25 @@ PR #338 只修订执行手册，不是生产凭据变更。JWT RSA/TLS/GAM 新�
 ### 12.4 发布结论
 
 **仓库修复持续合并；生产上线仍未完成。** main Ruleset 强制保护、生产迁移与备份恢复演练、旧库 baseline adoption、真实上下游财务对账、Scheduler fencing、全站逐角色验收、凭据轮换/撤销及生产部署健康检查仍是上线门禁。
+
+
+## 13. 2026-12-03 前端验收进展（PR #342、#344–#347）
+
+### 13.1 当前 main
+
+- 当前 main HEAD：`d2dbdf3380645260658bb87e9f9e3a48ea74fe87`（PR #347 合并提交）。
+- PR #342：统一路由角色策略；Node 内置单测正式进入 Full Audit，避免依赖未安装的测试框架。
+- PR #344：核心管理页面直接 URL / 首屏挂载 E2E 覆盖用户、产品、广告主、渠道、Offer、Cap、扣量管理。
+- PR #345：扩展系统页面 E2E 覆盖任务调度、GAM Scheduler、审计日志、Telegram 通知、国家、监控、告警、趋势、性能优化；修复监控指标缺字段时页面崩溃。
+- PR #346：验证 API 未启用客户不能进入 API 文档，API 已启用客户可以进入。
+- PR #347：新增 47 个 /app 子路由的角色与验收矩阵，明确区分冒烟覆盖与完整页面验收待办。
+- 上述 PR 的 PR-head Full Audit / Emergency Security 均通过；PR #345/#346/#347 的 Playwright E2E 与 Node 单测均通过。
+- PR #347 合并后 main push：Full Audit run `47055837570`、Emergency Security run `47055837586` 当前仍在执行；须等全部 completed/success 后记录为 main CI 全绿。
+
+### 13.2 当前前端覆盖边界
+
+已覆盖部分路由守卫和约 16+ 个页面的直接 URL/首屏挂载冒烟；这不等于 47 个路由全部完成业务验收。剩余路由仍需按矩阵验证不同角色、API 返回结构、401/403/5xx、loading/error/empty、筛选分页导出、重复提交、破坏性操作确认、移动端布局和真实业务数据。
+
+### 13.3 生产发布边界
+
+仓库 CI 与页面冒烟通过不代表生产部署完成。旧库 baseline adoption、生产凭据轮换/撤销、main Ruleset 强制保护、备份恢复演练、CPS 真实上下游财务对账、Scheduler fencing、生产环境配置与健康检查仍未全部验收。
