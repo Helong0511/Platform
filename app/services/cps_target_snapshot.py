@@ -43,7 +43,7 @@ def _key_material(requested_version: str | None = None) -> tuple[bytes, str] | N
     if not encoded_key or not version or len(version) > 32:
         return None
     try:
-        key = base64.urlsafe_b64decode(encoded_key.encode("ascii"))
+        key = base64.b64decode(encoded_key.encode("ascii"), altchars=b"-_", validate=True)
     except (ValueError, UnicodeEncodeError):
         return None
     if len(key) != 32:

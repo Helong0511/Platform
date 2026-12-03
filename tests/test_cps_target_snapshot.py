@@ -3,7 +3,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services.cps_target_snapshot import decrypt_target_snapshot, encrypt_target_snapshot
+from app.services.cps_target_snapshot import (
+    _key_material,
+    decrypt_target_snapshot,
+    encrypt_target_snapshot,
+)
 
 
 @pytest.fixture
@@ -118,3 +122,23 @@ def test_target_snapshot_rejects_http_when_auth_is_configured(snapshot_key):
         postback_auth_credential_version="credential-v3",
     )
     assert encrypt_target_snapshot(publisher, "a" * 64, "decision-http-auth") is None
+
+
+def test_snapshot_key_parser_rejects_non_base64_characters(monkeypatch):
+    valid_key = base64.urlsafe_b64encode(b"s" * 32).decode("ascii")
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY_VERSION", "strict-v1")
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY", valid_key + "!!!")
+    monkeypatch.delenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEYS", raising=False)
+    assert _key_material() is None
+
+
+def test_snapshot_keyring_parser_rejects_non_base64_characters(monkeypatch):
+    import json
+
+    valid_key = base64.urlsafe_b64encode(b"r" * 32).decode("ascii")
+    monkeypatch.setenv("CPS_TARGET_SNAPSHOT_ENCRYPTION_KEY_VERSION", "strict-v1")
+    monkeypatch.setenv(
+        "CPS_TARGET_SNAPSHOT_ENCRYPTION_KEYS",
+        json.dumps({"strict-v1": valid_key + "!!!"}),
+    )
+    assert _key_material() is None
