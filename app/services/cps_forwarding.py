@@ -237,6 +237,9 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
         .where(CPSBindingConfig.advertiser_id == advertiser_id)
         .order_by(CPSBindingConfig.publisher_id.asc())
         .with_for_update()
+        # 当前事务可能已将配置实体加载进 SQLAlchemy identity map；强制刷新字段，
+        # 否则即使数据库锁定读拿到最新行，后续仍可能使用旧的 active/扣量比例。
+        .execution_options(populate_existing=True)
     )).scalars().all()
     if not configs:
         return None
