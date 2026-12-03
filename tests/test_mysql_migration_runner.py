@@ -375,16 +375,14 @@ async def test_apply_rejects_existing_legacy_schema_without_migration_ledger(tmp
                 )
             connection.commit()
 
-        migrations = _write_migrations(
-            tmp_path,
-            [("20261110_legacy_guard", "CREATE TABLE must_not_run (id INT PRIMARY KEY);")],
-        )
+        # 使用生产默认 manifest 路径；显式自定义 migrations 是受控测试入口，
+        # 不代表生产 CLI 的旧库保护行为。
+        repository_root = Path(__file__).resolve().parents[1]
         with pytest.raises(MigrationRunnerError, match="已有数据库表但缺少迁移账本"):
             await apply_migrations(
                 url,
                 application_database_url=app_url,
-                repository_root=tmp_path,
-                migrations=migrations,
+                repository_root=repository_root,
             )
 
         with _root_connect(database) as connection:
