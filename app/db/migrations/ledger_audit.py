@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from app.db.migrations.ledger import MigrationLedgerError, validate_ledger_rows
+from app.db.migrations.ledger import validate_ledger_rows
 from app.db.migrations.manifest import Migration, MigrationManifestError, validate_manifest
 from app.db.migrations.planner import plan_migrations
 
