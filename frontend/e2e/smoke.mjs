@@ -550,6 +550,15 @@ try {
       { path: '/app/admin/offers', selector: '.header-title', title: 'Offer管理' },
       { path: '/app/admin/caps', selector: '.header-title', title: 'Cap管理' },
       { path: '/app/admin/discounts', selector: '.header-title', title: '扣量管理' },
+      { path: '/app/admin/scheduled-tasks', selector: '.scheduled-task-management-container' },
+      { path: '/app/admin/gam-scheduler', selector: '.gam-scheduler-page' },
+      { path: '/app/admin/audit-logs', selector: '.audit-log-management-container' },
+      { path: '/app/admin/telegram-notification-config', selector: '.telegram-notification-config' },
+      { path: '/app/admin/countries', selector: '.country-management' },
+      { path: '/app/admin/monitoring', selector: '.monitoring-dashboard' },
+      { path: '/app/admin/monitoring/alerts', selector: '.alert-management' },
+      { path: '/app/admin/monitoring/trends', selector: '.trend-analysis' },
+      { path: '/app/admin/optimization', selector: '.performance-optimization' },
     ];
 
     for (const route of adminRoutes) {
@@ -644,7 +653,7 @@ try {
   }
 
   assert.deepEqual(failures, [], '浏览器页面发生未捕获异常');
-  process.stdout.write('Browser E2E passed: login validation, admin route smoke matrix, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
+  process.stdout.write('Browser E2E passed: login validation, core and system admin route smoke matrices, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
 } finally {
   await browser.close();
 }
