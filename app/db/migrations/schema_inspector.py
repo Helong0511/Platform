@@ -60,6 +60,24 @@ _QUERIES = {
           AND tc.CONSTRAINT_TYPE = 'CHECK'
         ORDER BY tc.TABLE_NAME, tc.CONSTRAINT_NAME
     """,
+    "views": """
+        SELECT TABLE_NAME,
+               SHA2(VIEW_DEFINITION, 256) AS VIEW_DEFINITION_SHA256,
+               CHECK_OPTION, IS_UPDATABLE, SECURITY_TYPE,
+               CHARACTER_SET_CLIENT, COLLATION_CONNECTION
+        FROM information_schema.VIEWS
+        WHERE TABLE_SCHEMA = DATABASE()
+        ORDER BY TABLE_NAME
+    """,
+    "triggers": """
+        SELECT TRIGGER_NAME, EVENT_MANIPULATION, EVENT_OBJECT_TABLE,
+               ACTION_ORDER, ACTION_TIMING, SQL_MODE, DEFINER,
+               CHARACTER_SET_CLIENT, COLLATION_CONNECTION, DATABASE_COLLATION,
+               SHA2(ACTION_STATEMENT, 256) AS ACTION_STATEMENT_SHA256
+        FROM information_schema.TRIGGERS
+        WHERE TRIGGER_SCHEMA = DATABASE()
+        ORDER BY EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER
+    """,
 }
 
 
@@ -163,6 +181,10 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                     "charset": identity["charset_name"],
                     "collation": identity["collation_name"],
                     "account": identity["account_identity"],
+                    "endpoint": {
+                        "host": url.host or "unix_socket",
+                        "port": url.port,
+                    },
                     "table_count": sum(
                         1 for row in table_rows if row["TABLE_TYPE"] == "BASE TABLE"
                     ),
@@ -197,11 +219,14 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                         "indexes": inventory["indexes"],
                         "constraints": inventory["constraints"],
                         "checks": inventory["checks"],
+                        "views": inventory["views"],
+                        "triggers": inventory["triggers"],
                     },
                     "warnings": [
                         "TABLE_ROWS 是 InnoDB 估算值，不是精确业务记录数。",
                         "指纹覆盖列默认值等完整元数据；输出中不显示列默认值。",
-                        "指纹仅表示当前采集的 schema 元数据，不代表 migration 历史已验证。",
+                        "指纹覆盖表/列/索引/约束/CHECK/视图定义摘要/触发器定义摘要，不代表 migration 历史已验证。",
+                        "存储过程、函数和事件定义不在当前指纹范围内；不得将该指纹单独用于旧库 baseline adoption。",
                     ],
                 }
     finally:
