@@ -100,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 0
-        except (RuntimeError, ValueError, OSError) as exc:
+        except Exception as exc:
             print(
                 f"Migration schema inspect failed: {type(exc).__name__}",
                 file=sys.stderr,
