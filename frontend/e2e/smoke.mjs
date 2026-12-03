@@ -536,6 +536,37 @@ try {
     await context.close();
   }
 
+  // 管理端页面矩阵：验证多个独立管理页的深链接、角色守卫和首屏组件可挂载。
+  {
+    const { context, page } = await newPage({ width: 1365, height: 900 });
+    await loginAs(page, 'e2e_admin');
+    await page.waitForURL('**/app/dashboard', { timeout: 15000 });
+
+    const adminRoutes = [
+      { path: '/app/admin/users', selector: '.user-management-container' },
+      { path: '/app/admin/products', selector: '.header-title', title: '产品管理' },
+      { path: '/app/admin/advertisers', selector: '.header-title', title: '广告主管理' },
+      { path: '/app/admin/publishers', selector: '.header-title', title: '渠道管理' },
+      { path: '/app/admin/offers', selector: '.header-title', title: 'Offer管理' },
+      { path: '/app/admin/caps', selector: '.header-title', title: 'Cap管理' },
+      { path: '/app/admin/discounts', selector: '.header-title', title: '扣量管理' },
+    ];
+
+    for (const route of adminRoutes) {
+      await page.goto(baseURL + route.path);
+      await page.waitForURL(`**${route.path}`, { timeout: 10000 });
+      const pageRoot = page.locator(route.selector);
+      if (route.title) {
+        await pageRoot.filter({ hasText: route.title }).first().waitFor({ timeout: 10000 });
+      } else {
+        await pageRoot.waitFor({ timeout: 10000 });
+      }
+      assert.equal(new URL(page.url()).pathname, route.path, `管理页面深链接错误：${route.path}`);
+    }
+
+    await context.close();
+  }
+
   // 财务统计导出：必须通过带认证的 Axios Blob 下载器，不能依赖 window.open 丢失登录态。
   {
     const { context, page } = await newPage({ width: 1365, height: 900 });
@@ -613,7 +644,7 @@ try {
   }
 
   assert.deepEqual(failures, [], '浏览器页面发生未捕获异常');
-  process.stdout.write('Browser E2E passed: login validation, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
+  process.stdout.write('Browser E2E passed: login validation, admin route smoke matrix, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
 } finally {
   await browser.close();
 }
