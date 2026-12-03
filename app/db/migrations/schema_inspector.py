@@ -201,6 +201,16 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                     "ledger_rows": len(ledger_rows),
                     "ledger_audit": ledger_audit,
                     "schema_fingerprint_sha256": fingerprint,
+                    "fingerprint_scope": [
+                        "tables",
+                        "columns",
+                        "indexes",
+                        "constraints",
+                        "checks",
+                        "views",
+                    ],
+                    "physical_schema_match_verified": False,
+                    "baseline_adoption_eligible": False,
                     "metadata": {
                         "tables": table_rows,
                         "columns": [

@@ -870,3 +870,14 @@ python -m app.db.migrations inspect 除 ledger 是否存在及记录数外，还
 只读 inspect 会输出不含连接凭据的 endpoint host/port，并对视图定义计算 SHA-256 摘要，避免将完整 VIEW_DEFINITION 原文暴露到诊断结果。若至少一个视图定义不可见，输出 `view_definitions_complete=false` 并附带警告；应使用仅具备必要只读权限（包括 SHOW VIEW）的诊断账号重新采集。
 
 当前 fingerprint 范围包括表、列、索引、约束、CHECK 与视图定义摘要。**触发器、存储过程、函数和事件定义不在当前指纹范围内**；该指纹不能单独作为旧生产库 baseline adoption 的依据。不要为了读取触发器元数据而给诊断账号授予 TRIGGER 权限，因为该权限允许修改触发器，不符合只读诊断原则。
+
+
+## 2026-12-03 补充：inspect 输出不可授权 baseline adoption
+
+只读 inspect 的 JSON 明确返回：
+
+- `fingerprint_scope`：当前指纹实际覆盖的元数据类型；
+- `physical_schema_match_verified=false`：inspect 不会将当前物理 schema 判定为与 migration 历史等价；
+- `baseline_adoption_eligible=false`：只读 inventory 输出本身永远不能授权 adoption。
+
+这三个字段是刻意 fail-closed 的边界。即使 `ledger_audit.state=current` 且 fingerprint 可重复，也不代表 triggers/routines/functions/events 等未覆盖对象已核验，更不代表逐条历史 DDL 已验证。只有后续独立 adoption 工具读取人工批准的完整 baseline、验证数据库身份与 fingerprint、校验连续 manifest prefix 并取得审批参数后，才可能执行仅写 ledger 的 adoption。
