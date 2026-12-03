@@ -1,7 +1,7 @@
 """
 敏感路径探测、IP 白名单 ORM 模型。
 """
-from sqlalchemy import Column, Integer, String, Boolean, Float, DateTime, ForeignKey, Enum, Text, Index, \
+from sqlalchemy import Column, Integer, BigInteger, String, Boolean, Float, DateTime, ForeignKey, Enum, Text, Index, \
     UniqueConstraint, Date
 from sqlalchemy.orm import relationship
 from datetime import datetime
