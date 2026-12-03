@@ -311,6 +311,9 @@ class AdvertiserService(BaseService[Advertiser]):
             advertiser.advertiser_params = advertiser_data['advertiser_params']
         if 'cps_inbound_ip_whitelist' in advertiser_data:
             from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
+            advertiser.cps_inbound_ip_whitelist = ','.join(parse_cps_ip_allowlist(advertiser_data['cps_inbound_ip_whitelist']))
+        if 'cps_inbound_ip_whitelist' in advertiser_data:
+            from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
             raw_allowlist = advertiser_data['cps_inbound_ip_whitelist']
             parse_cps_ip_allowlist(raw_allowlist)
             advertiser.cps_inbound_ip_whitelist = ','.join(parse_cps_ip_allowlist(raw_allowlist))
