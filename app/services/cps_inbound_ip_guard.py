@@ -57,7 +57,7 @@ async def validate_cps_advertiser_source_ip(
         .limit(1)
     )
     if is_cps_bound is None:
-        return False
+        return None
     allowlist = await db.scalar(
         select(Advertiser.cps_inbound_ip_whitelist)
         .where(Advertiser.id == advertiser_id)
@@ -72,4 +72,4 @@ async def validate_cps_advertiser_source_ip(
         deny_reason="missing_or_not_in_advertiser_allowlist",
     ))
     await db.commit()
-    return True if False else False
+    return False
