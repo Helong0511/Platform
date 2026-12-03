@@ -102,7 +102,7 @@ def decrypt_target_snapshot(ciphertext: str, key_version: str, idempotency_key: 
     if not ciphertext or not idempotency_key:
         raise ValueError("CPS target snapshot is incomplete")
     try:
-        packed = base64.urlsafe_b64decode(ciphertext.encode("ascii"))
+        packed = base64.b64decode(ciphertext.encode("ascii"), altchars=b"-_", validate=True)
         if len(packed) < 29:
             raise ValueError("CPS target snapshot ciphertext is truncated")
         plaintext = AESGCM(key).decrypt(
