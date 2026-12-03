@@ -18,6 +18,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.utils import get_app_now_sql_expression
+
 import app.services.cps_retry_outbox_worker as retry_worker
 from app.models.models import (
     CPSForwardDecision,
@@ -269,6 +271,7 @@ async def _insert_approved_outbox(factory):
         outbox = CPSForwardRetryOutbox(
             attempt_id=attempt.id,
             status="pending",
+            available_at=get_app_now_sql_expression(offset_seconds=-5),
             dispatch_count=0,
             fencing_epoch=0,
         )
