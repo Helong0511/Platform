@@ -13,7 +13,7 @@ from app.models.cpl import Advertiser, Publisher, Offer, OfferPublisherAssignmen
 from app.models.cps import CPSBindingConfig, CPSForwardDecision, CPSForwardReviewAudit, CPSForwardRetryAttempt, CPSForwardRetryOutbox, CPSForwardRetryAudit
 from app.models.cap_reservation import CapReservation
 from app.models.deduction import ConversionDeductionConfig, ConversionDeductionLog, ConversionDeductionScopeLock
-from app.models.security import SensitivePathProbeLog, SensitiveBlockedIP, PostbackIpWhitelist
+from app.models.security import SensitivePathProbeLog, SensitiveBlockedIP, PostbackIpWhitelist, CPSInboundIpDeniedLog
 from app.models.third_party import ThirdPartyReportLog, ThirdPartyReportIdentityLock
 from app.models.cache_invalidation import CacheNamespaceGeneration, CacheInvalidationOutbox, OfferCacheInvalidationOutbox, ShortLinkCacheInvalidationOutbox
 
@@ -67,6 +67,7 @@ __all__ = [
     "SensitivePathProbeLog",
     "SensitiveBlockedIP",
     "PostbackIpWhitelist",
+    "CPSInboundIpDeniedLog",
     "ThirdPartyReportLog",
     "ThirdPartyReportIdentityLock",
     "CacheNamespaceGeneration",

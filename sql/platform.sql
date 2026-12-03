@@ -228,6 +228,7 @@ CREATE TABLE IF NOT EXISTS `advertiser_tests`  (
 -- ----------------------------
 -- Table structure for advertisers
 -- ----------------------------
+DROP TABLE IF EXISTS `cps_inbound_ip_denied_logs`;
 DROP TABLE IF EXISTS `advertisers`;
 CREATE TABLE IF NOT EXISTS `advertisers`  (
   `id` INT NOT NULL AUTO_INCREMENT COMMENT '广告主ID',
@@ -235,6 +236,7 @@ CREATE TABLE IF NOT EXISTS `advertisers`  (
   `email` VARCHAR(255) NULL DEFAULT NULL COMMENT '邮箱（可选）',
   `mobile` VARCHAR(20) NULL DEFAULT NULL COMMENT '手机号',
   `advertiser_params` VARCHAR(255) NULL DEFAULT NULL COMMENT '广告主参数',
+  `cps_inbound_ip_whitelist` TEXT NULL COMMENT 'CPS 上游入站 IP/CIDR 白名单，英文逗号分隔；空值拒绝',
   `is_active` TINYINT(1) NULL DEFAULT 1 COMMENT '是否激活',
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -242,6 +244,24 @@ CREATE TABLE IF NOT EXISTS `advertisers`  (
   INDEX `idx_advertiser_name`(`advertiser_name` ASC) USING BTREE,
   INDEX `idx_is_active`(`is_active` ASC) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '广告主表（上游）' ROW_FORMAT = DYNAMIC;
+
+-- ----------------------------
+-- Table structure for cps_inbound_ip_denied_logs
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `cps_inbound_ip_denied_logs` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `advertiser_id` INT NULL DEFAULT NULL,
+  `platform` VARCHAR(50) NOT NULL,
+  `source_ip` VARCHAR(64) NOT NULL,
+  `deny_reason` VARCHAR(100) NOT NULL,
+  `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`),
+  KEY `idx_cps_ip_denied_advertiser_created` (`advertiser_id`, `created_at`),
+  KEY `idx_cps_ip_denied_ip_created` (`source_ip`, `created_at`),
+  CONSTRAINT `fk_cps_ip_denied_advertiser` FOREIGN KEY (`advertiser_id`)
+    REFERENCES `advertisers` (`id`) ON DELETE SET NULL
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'CPS 上游入站 IP 拒绝审计' ROW_FORMAT = DYNAMIC;
+
 
 -- ----------------------------
 -- Table structure for affiliate_tests

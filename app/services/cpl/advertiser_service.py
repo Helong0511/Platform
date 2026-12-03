@@ -32,10 +32,8 @@ from app.models.models import (
     OfferPublisherAssignment,
     Publisher,
     Client,
-    ConversionDeductionConfig,
 )
 from app.services.base_service import BaseService
-from app.services.cpl.deduction.helpers import lock_deduction_scopes
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +49,7 @@ def _sanitize_advertiser_for_client(advertiser: Advertiser) -> Advertiser:
     advertiser.email = None
     advertiser.mobile = None
     advertiser.advertiser_params = None
+    advertiser.cps_inbound_ip_whitelist = None
     return advertiser
 
 
@@ -232,12 +231,17 @@ class AdvertiserService(BaseService[Advertiser]):
         # 权限检查：仅管理员可创建
         self.require_admin(current_user)
 
-        # 创建广告主
+        # 创建广告主前完整校验白名单；非法项不得被静默忽略。
+        from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
+        normalized_allowlist = ','.join(
+            parse_cps_ip_allowlist(advertiser_data.get('cps_inbound_ip_whitelist'))
+        )
         advertiser = Advertiser(
             advertiser_name=advertiser_data['advertiser_name'],
             email=advertiser_data.get('email'),
             mobile=advertiser_data.get('mobile'),
             advertiser_params=advertiser_data.get('advertiser_params'),
+            cps_inbound_ip_whitelist=normalized_allowlist,
             is_active=advertiser_data.get('is_active', True)
         )
 
@@ -286,19 +290,6 @@ class AdvertiserService(BaseService[Advertiser]):
         # 获取广告主
         advertiser = await self.get_advertiser_by_id(advertiser_id, current_user)
 
-        # 与扣量配置写入口使用同一 scope 锁，避免删除与配置创建并发穿透。
-        await lock_deduction_scopes(self.db, [("advertiser", advertiser_id)])
-        deduction_count = await self.db.execute(
-            select(func.count(ConversionDeductionConfig.id)).where(
-                ConversionDeductionConfig.advertiser_id == advertiser_id
-            )
-        )
-        if deduction_count.scalar() > 0:
-            raise_api_exception(
-                ErrorCode.OPERATION_FAILED,
-                detail="广告主仍有关联扣量配置，无法删除",
-            )
-
         # 更新字段
         if 'advertiser_name' in advertiser_data:
             advertiser.advertiser_name = advertiser_data['advertiser_name']
@@ -308,6 +299,11 @@ class AdvertiserService(BaseService[Advertiser]):
             advertiser.mobile = advertiser_data['mobile']
         if 'advertiser_params' in advertiser_data:
             advertiser.advertiser_params = advertiser_data['advertiser_params']
+        if 'cps_inbound_ip_whitelist' in advertiser_data:
+            from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
+            advertiser.cps_inbound_ip_whitelist = ','.join(
+                parse_cps_ip_allowlist(advertiser_data['cps_inbound_ip_whitelist'])
+            )
         if 'is_active' in advertiser_data:
             advertiser.is_active = advertiser_data['is_active']
 

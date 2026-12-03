@@ -337,6 +337,11 @@ MIGRATION_MANIFEST: tuple[Migration, ...] = (
         sha256="4c55e771af3cfb26913bc9ec36fee24ee68f6efec1585cda725319c40ac51bfc",
         depends_on=("20261202_cps_zzzz_controlled_retry_approval_outbox",),
     ),
+    Migration(
+        revision="20261203_cps_advertiser_inbound_ip_allowlist",
+        path="sql/migrations/20261203_cps_advertiser_inbound_ip_allowlist.sql",
+        sha256="d3340c911d40980b1b98ef4f3cd9b6b1e39c419e025fbf693a4cb0d3618e0183",
+    ),
 
 )
 

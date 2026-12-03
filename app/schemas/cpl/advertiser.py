@@ -7,7 +7,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 
 class AdvertiserBase(BaseModel):
@@ -20,7 +20,15 @@ class AdvertiserBase(BaseModel):
     email: Optional[str] = Field(None, max_length=255, description="邮箱（可选）")
     mobile: Optional[str] = Field(None, max_length=20, description="手机号")
     advertiser_params: Optional[str] = Field(None, description="广告主参数")
+    cps_inbound_ip_whitelist: Optional[str] = Field(None, max_length=2048, description="CPS 入站 IP/CIDR 白名单，英文逗号分隔")
     is_active: bool = Field(True, description="是否激活")
+
+    @field_validator("cps_inbound_ip_whitelist")
+    @classmethod
+    def validate_cps_inbound_ip_whitelist(cls, value):
+        from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
+        parse_cps_ip_allowlist(value)
+        return value
 
 
 class AdvertiserCreate(AdvertiserBase):
@@ -42,7 +50,15 @@ class AdvertiserUpdate(BaseModel):
     email: Optional[str] = Field(None, max_length=255, description="邮箱")
     mobile: Optional[str] = Field(None, max_length=20, description="手机号")
     advertiser_params: Optional[str] = Field(None, description="广告主参数")
+    cps_inbound_ip_whitelist: Optional[str] = Field(None, max_length=2048, description="CPS 入站 IP/CIDR 白名单，英文逗号分隔")
     is_active: Optional[bool] = Field(None, description="是否激活")
+
+    @field_validator("cps_inbound_ip_whitelist")
+    @classmethod
+    def validate_cps_inbound_ip_whitelist(cls, value):
+        from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
+        parse_cps_ip_allowlist(value)
+        return value
 
 
 class AdvertiserResponse(AdvertiserBase):

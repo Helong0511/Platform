@@ -92,8 +92,9 @@
             {{ formatDate(scope.row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right">
+        <el-table-column label="操作" width="270" fixed="right">
           <template #default="scope">
+            <el-button type="info" link @click="openCpsIpDenials(scope.row)">安全记录</el-button>
             <el-button type="primary" link :icon="Edit" @click="handleEdit(scope.row)">编辑</el-button>
             <el-button type="danger" link :icon="Delete" @click="handleDelete(scope.row)">删除</el-button>
           </template>
@@ -137,6 +138,19 @@
       </template>
     </el-dialog>
 
+    <!-- CPS 入站 IP 拒绝审计 -->
+    <el-dialog v-model="ipDenialsVisible" title="CPS 入站 IP 拒绝记录" width="760px" append-to-body>
+      <div class="form-tip" style="margin-bottom: 12px;">{{ selectedAdvertiserName }}：仅展示来源 IP 与拒绝元数据，不保存或展示回调内容。</div>
+      <el-table v-loading="ipDenialsLoading" :data="ipDenialsRows" row-key="id" empty-text="暂无拒绝记录">
+        <el-table-column prop="created_at" label="时间" min-width="180">
+          <template #default="scope">{{ formatDate(scope.row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column prop="source_ip" label="来源 IP" min-width="160" />
+        <el-table-column prop="platform" label="上游平台" min-width="130" />
+        <el-table-column prop="deny_reason" label="拒绝原因" min-width="180" />
+      </el-table>
+    </el-dialog>
+
     <!-- 编辑对话框 -->
     <el-dialog
       v-model="dialogVisible"
@@ -168,6 +182,17 @@
             placeholder="请输入广告主参数（可选）" 
           />
         </el-form-item>
+        <el-form-item label="CPS 入站 IP 白名单" prop="cps_inbound_ip_whitelist">
+          <el-input
+            v-model="formData.cps_inbound_ip_whitelist"
+            type="textarea"
+            :rows="3"
+            maxlength="2048"
+            show-word-limit
+            placeholder="多个 IP/CIDR 使用英文逗号分隔；例如 203.0.113.10,2001:db8::/32"
+          />
+          <div class="form-tip">仅限制该上游发送到 CPS 通知入口的来源；支持 IPv4、IPv6 和 CIDR。留空表示拒绝所有 CPS 入站通知。</div>
+        </el-form-item>
         <el-form-item label="状态" prop="is_active">
           <el-switch v-model="formData.is_active" />
         </el-form-item>
@@ -186,6 +211,7 @@ import { useAdvertiserManagementColumnVisibility } from '../../composables/useAd
 import { ElMessage, ElMessageBox, ElDialog, ElCheckboxGroup, ElCheckbox } from 'element-plus'
 import { Plus, Search, Refresh, Edit, Delete, User, Setting } from '@element-plus/icons-vue'
 import { getAdvertisers, createAdvertiser, updateAdvertiser, deleteAdvertiser } from '@/api/advertiser'
+import { getCpsAdvertiserInboundIpDenials } from '@/api/cps'
 import { logger } from '@/utils/logger'
 import { formatDate } from '@/utils/date'
 
@@ -196,6 +222,10 @@ const isEdit = ref(false)
 const searchKeyword = ref('')
 const filterActive = ref(null)
 const formRef = ref(null)
+const ipDenialsVisible = ref(false)
+const ipDenialsLoading = ref(false)
+const ipDenialsRows = ref([])
+const selectedAdvertiserName = ref('')
 
 const pagination = reactive({
   page: 1,
@@ -219,6 +249,7 @@ const formData = reactive({
   email: '',
   mobile: '',
   advertiser_params: '',
+  cps_inbound_ip_whitelist: '',
   is_active: true
 })
 
@@ -226,6 +257,22 @@ const formRules = {
   advertiser_name: [
     { required: true, message: '请输入广告主名称', trigger: 'blur' }
   ]
+}
+
+const openCpsIpDenials = async (row) => {
+  selectedAdvertiserName.value = row.advertiser_name || `广告主 #${row.id}`
+  ipDenialsVisible.value = true
+  ipDenialsLoading.value = true
+  try {
+    const response = await getCpsAdvertiserInboundIpDenials(row.id, { page: 1, page_size: 100 })
+    ipDenialsRows.value = response.data || []
+  } catch (error) {
+    logger.error('获取 CPS 入站 IP 拒绝记录失败:', error)
+    ElMessage.error('获取安全记录失败')
+    ipDenialsRows.value = []
+  } finally {
+    ipDenialsLoading.value = false
+  }
 }
 
 // 加载数据
@@ -292,6 +339,7 @@ const handleAdd = async () => {
     email: '',
     mobile: '',
     advertiser_params: '',
+    cps_inbound_ip_whitelist: '',
     is_active: true
   })
   dialogVisible.value = true
@@ -306,6 +354,7 @@ const handleEdit = (row) => {
     email: row.email || '',
     mobile: row.mobile || '',
     advertiser_params: row.advertiser_params || '',
+    cps_inbound_ip_whitelist: row.cps_inbound_ip_whitelist || '',
     is_active: row.is_active
   })
   dialogVisible.value = true
@@ -527,6 +576,8 @@ onBeforeUnmount(() => {
 .table-wrapper :deep(.el-table) {
   min-width: 1000px;
 }
+
+.form-tip { margin-top: 6px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 
 .pagination-container {
   margin-top: 20px;

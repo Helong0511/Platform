@@ -1,7 +1,7 @@
 """
 敏感路径探测、IP 白名单 ORM 模型。
 """
-from sqlalchemy import Column, Integer, String, Boolean, Float, DateTime, ForeignKey, Enum, Text, Index, \
+from sqlalchemy import Column, Integer, BigInteger, String, Boolean, Float, DateTime, ForeignKey, Enum, Text, Index, \
     UniqueConstraint, Date
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -91,6 +91,24 @@ class PostbackIpWhitelist(Base):
     __table_args__ = (
         Index("idx_ip_address", "ip_address"),
         Index("idx_is_active", "is_active"),
+    )
+
+
+
+class CPSInboundIpDeniedLog(Base):
+    """CPS 上游入站 IP 白名单拒绝审计；仅存安全元数据，不存回调 payload。"""
+    __tablename__ = "cps_inbound_ip_denied_logs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    advertiser_id = Column(Integer, ForeignKey("advertisers.id", ondelete="SET NULL"), nullable=True)
+    platform = Column(String(50), nullable=False)
+    source_ip = Column(String(64), nullable=False)
+    deny_reason = Column(String(100), nullable=False)
+    created_at = Column(DateTime, default=get_app_now_naive, nullable=False)
+
+    __table_args__ = (
+        Index("idx_cps_ip_denied_advertiser_created", "advertiser_id", "created_at"),
+        Index("idx_cps_ip_denied_ip_created", "source_ip", "created_at"),
     )
 
 
