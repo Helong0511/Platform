@@ -881,3 +881,6 @@ python -m app.db.migrations inspect 除 ledger 是否存在及记录数外，还
 - `baseline_adoption_eligible=false`：只读 inventory 输出本身永远不能授权 adoption。
 
 这三个字段是刻意 fail-closed 的边界。即使 `ledger_audit.state=current` 且 fingerprint 可重复，也不代表 triggers/routines/functions/events 等未覆盖对象已核验，更不代表逐条历史 DDL 已验证。只有后续独立 adoption 工具读取人工批准的完整 baseline、验证数据库身份与 fingerprint、校验连续 manifest prefix 并取得审批参数后，才可能执行仅写 ledger 的 adoption。
+
+
+视图完整性检查会将 `information_schema.TABLES` 中可见的 VIEW 数量与 `information_schema.VIEWS` 返回的定义摘要数量逐一核对；缺少行或定义摘要为 NULL 均标记 `view_definitions_complete=false`，不会因空结果集合而误报完整。
