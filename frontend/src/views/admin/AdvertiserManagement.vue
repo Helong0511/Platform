@@ -92,8 +92,9 @@
             {{ formatDate(scope.row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right">
+        <el-table-column label="操作" width="270" fixed="right">
           <template #default="scope">
+            <el-button type="info" link @click="openCpsIpDenials(scope.row)">安全记录</el-button>
             <el-button type="primary" link :icon="Edit" @click="handleEdit(scope.row)">编辑</el-button>
             <el-button type="danger" link :icon="Delete" @click="handleDelete(scope.row)">删除</el-button>
           </template>
@@ -135,6 +136,19 @@
         <el-button @click="columnSettingVisible = false">取消</el-button>
         <el-button type="primary" @click="saveColumnVisibility">确定</el-button>
       </template>
+    </el-dialog>
+
+    <!-- CPS 入站 IP 拒绝审计 -->
+    <el-dialog v-model="ipDenialsVisible" title="CPS 入站 IP 拒绝记录" width="760px" append-to-body>
+      <div class="form-tip" style="margin-bottom: 12px;">{{ selectedAdvertiserName }}：仅展示来源 IP 与拒绝元数据，不保存或展示回调内容。</div>
+      <el-table v-loading="ipDenialsLoading" :data="ipDenialsRows" row-key="id" empty-text="暂无拒绝记录">
+        <el-table-column prop="created_at" label="时间" min-width="180">
+          <template #default="scope">{{ formatDate(scope.row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column prop="source_ip" label="来源 IP" min-width="160" />
+        <el-table-column prop="platform" label="上游平台" min-width="130" />
+        <el-table-column prop="deny_reason" label="拒绝原因" min-width="180" />
+      </el-table>
     </el-dialog>
 
     <!-- 编辑对话框 -->
@@ -197,6 +211,7 @@ import { useAdvertiserManagementColumnVisibility } from '../../composables/useAd
 import { ElMessage, ElMessageBox, ElDialog, ElCheckboxGroup, ElCheckbox } from 'element-plus'
 import { Plus, Search, Refresh, Edit, Delete, User, Setting } from '@element-plus/icons-vue'
 import { getAdvertisers, createAdvertiser, updateAdvertiser, deleteAdvertiser } from '@/api/advertiser'
+import { getCpsAdvertiserInboundIpDenials } from '@/api/cps'
 import { logger } from '@/utils/logger'
 import { formatDate } from '@/utils/date'
 
@@ -207,6 +222,10 @@ const isEdit = ref(false)
 const searchKeyword = ref('')
 const filterActive = ref(null)
 const formRef = ref(null)
+const ipDenialsVisible = ref(false)
+const ipDenialsLoading = ref(false)
+const ipDenialsRows = ref([])
+const selectedAdvertiserName = ref('')
 
 const pagination = reactive({
   page: 1,
@@ -238,6 +257,22 @@ const formRules = {
   advertiser_name: [
     { required: true, message: '请输入广告主名称', trigger: 'blur' }
   ]
+}
+
+const openCpsIpDenials = async (row) => {
+  selectedAdvertiserName.value = row.advertiser_name || `广告主 #${row.id}`
+  ipDenialsVisible.value = true
+  ipDenialsLoading.value = true
+  try {
+    const response = await getCpsAdvertiserInboundIpDenials(row.id, { page: 1, page_size: 100 })
+    ipDenialsRows.value = response.data || []
+  } catch (error) {
+    logger.error('获取 CPS 入站 IP 拒绝记录失败:', error)
+    ElMessage.error('获取安全记录失败')
+    ipDenialsRows.value = []
+  } finally {
+    ipDenialsLoading.value = false
+  }
 }
 
 // 加载数据
