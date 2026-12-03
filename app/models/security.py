@@ -100,14 +100,14 @@ class CPSInboundIpDeniedLog(Base):
     __tablename__ = "cps_inbound_ip_denied_logs"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
-    advertiser_id = Column(Integer, ForeignKey("advertisers.id", ondelete="SET NULL"), nullable=True, index=True)
+    advertiser_id = Column(Integer, ForeignKey("advertisers.id", ondelete="SET NULL"), nullable=True)
     platform = Column(String(50), nullable=False)
-    source_ip = Column(String(64), nullable=False, index=True)
+    source_ip = Column(String(64), nullable=False)
     deny_reason = Column(String(100), nullable=False)
-    created_at = Column(DateTime, default=get_app_now_naive, nullable=False, index=True)
+    created_at = Column(DateTime, default=get_app_now_naive, nullable=False)
 
     __table_args__ = (
-        Index("idx_cps_ip_denied_adv_created", "advertiser_id", "created_at"),
+        Index("idx_cps_ip_denied_advertiser_created", "advertiser_id", "created_at"),
         Index("idx_cps_ip_denied_ip_created", "source_ip", "created_at"),
     )
 
