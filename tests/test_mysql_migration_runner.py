@@ -89,9 +89,9 @@ def _create_database() -> str:
                 f"CREATE DATABASE `{database}` "
                 "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
             )
-            # CI 专用运行账号只获当前随机测试库权限，验证真实服务端身份。
+            # CI 专用诊断账号仅获当前随机测试库的 SELECT/SHOW VIEW 只读权限。
             cursor.execute(
-                f"GRANT SELECT ON `{database}`.* "
+                f"GRANT SELECT, SHOW VIEW ON `{database}`.* "
                 "TO 'platform_application_runtime'@'%'"
             )
     finally:
@@ -1384,6 +1384,10 @@ async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
                 cursor.execute(
                     "INSERT INTO inspect_child (id, parent_id) VALUES (2, 1)"
                 )
+                cursor.execute(
+                    "CREATE VIEW inspect_parent_view AS "
+                    "SELECT id, code FROM inspect_parent"
+                )
 
         app_url = _application_database_url(database)
         first = await inspect_mysql_schema(app_url)
@@ -1394,6 +1398,14 @@ async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
         assert first["ledger_rows"] == 0
         assert first["schema_fingerprint_sha256"] == second["schema_fingerprint_sha256"]
         assert first["table_count"] == 2
+        assert first["endpoint"]["host"] == HOST
+        assert first["endpoint"]["port"] == PORT
+        assert any(
+            row["TABLE_NAME"] == "inspect_parent_view"
+            and len(row["VIEW_DEFINITION_SHA256"]) == 64
+            for row in first["metadata"]["views"]
+        )
+        assert first["view_definitions_complete"] is True
         assert any(
             row["COLUMN_NAME"] == "code"
             for row in first["metadata"]["columns"]

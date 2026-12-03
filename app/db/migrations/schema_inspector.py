@@ -60,6 +60,15 @@ _QUERIES = {
           AND tc.CONSTRAINT_TYPE = 'CHECK'
         ORDER BY tc.TABLE_NAME, tc.CONSTRAINT_NAME
     """,
+    "views": """
+        SELECT TABLE_NAME,
+               SHA2(VIEW_DEFINITION, 256) AS VIEW_DEFINITION_SHA256,
+               CHECK_OPTION, IS_UPDATABLE, SECURITY_TYPE,
+               CHARACTER_SET_CLIENT, COLLATION_CONNECTION
+        FROM information_schema.VIEWS
+        WHERE TABLE_SCHEMA = DATABASE()
+        ORDER BY TABLE_NAME
+    """,
 }
 
 
@@ -163,6 +172,14 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                     "charset": identity["charset_name"],
                     "collation": identity["collation_name"],
                     "account": identity["account_identity"],
+                    "endpoint": {
+                        "host": url.host or "unix_socket",
+                        "port": url.port,
+                    },
+                    "view_definitions_complete": all(
+                        row["VIEW_DEFINITION_SHA256"] is not None
+                        for row in inventory["views"]
+                    ),
                     "table_count": sum(
                         1 for row in table_rows if row["TABLE_TYPE"] == "BASE TABLE"
                     ),
@@ -197,11 +214,21 @@ async def inspect_mysql_schema(database_url: str) -> dict[str, Any]:
                         "indexes": inventory["indexes"],
                         "constraints": inventory["constraints"],
                         "checks": inventory["checks"],
+                        "views": inventory["views"],
                     },
                     "warnings": [
                         "TABLE_ROWS 是 InnoDB 估算值，不是精确业务记录数。",
                         "指纹覆盖列默认值等完整元数据；输出中不显示列默认值。",
-                        "指纹仅表示当前采集的 schema 元数据，不代表 migration 历史已验证。",
+                        "指纹覆盖表/列/索引/约束/CHECK/视图定义摘要，不代表 migration 历史已验证。",
+                        "触发器、存储过程、函数和事件定义不在当前指纹范围内；不得将该指纹单独用于旧库 baseline adoption。",
+                        *(
+                            []
+                            if all(
+                                row["VIEW_DEFINITION_SHA256"] is not None
+                                for row in inventory["views"]
+                            )
+                            else ["至少一个视图定义不可见；指纹不完整，必须使用具备 SHOW VIEW 权限的只读诊断账号复查。"]
+                        ),
                     ],
                 }
     finally:

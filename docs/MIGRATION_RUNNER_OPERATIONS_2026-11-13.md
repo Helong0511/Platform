@@ -863,3 +863,10 @@ python -m app.db.migrations inspect 除 ledger 是否存在及记录数外，还
 审计读取 revision/checksum/status/execution_order 等字段，不写账本、不运行历史 SQL。若账本表结构与 Runner 当前版本不兼容，会返回 unreadable，不会尝试 ALTER 或重建。
 
 **重要边界：**current 不是 schema adoption，也不是物理结构无漂移证明。当前仓库尚无经过人工审阅、逐 revision 验证的旧生产 schema baseline 定义；因此 inspect 不能自动判定历史 DDL 已执行，也不能自动 adoption。只有在独立的基线规范、生产等价副本验证和审批完成后，才可实现受控 adoption。
+
+
+## 2026-12-03 补充：视图定义指纹与诊断账号权限边界
+
+只读 inspect 会输出不含连接凭据的 endpoint host/port，并对视图定义计算 SHA-256 摘要，避免将完整 VIEW_DEFINITION 原文暴露到诊断结果。若至少一个视图定义不可见，输出 `view_definitions_complete=false` 并附带警告；应使用仅具备必要只读权限（包括 SHOW VIEW）的诊断账号重新采集。
+
+当前 fingerprint 范围包括表、列、索引、约束、CHECK 与视图定义摘要。**触发器、存储过程、函数和事件定义不在当前指纹范围内**；该指纹不能单独作为旧生产库 baseline adoption 的依据。不要为了读取触发器元数据而给诊断账号授予 TRIGGER 权限，因为该权限允许修改触发器，不符合只读诊断原则。
