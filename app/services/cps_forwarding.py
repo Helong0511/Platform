@@ -10,6 +10,7 @@ from app.services.cps_target_snapshot import encrypt_target_snapshot
 from app.core.utils import get_app_now_naive
 from app.core.config import settings
 from app.core.url.url_params_util import build_click_association_payload
+from app.core.third_party_currency import resolve_currency
 
 
 _AMOUNT_QUANTUM = Decimal("0.000001")
@@ -239,8 +240,12 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
             volume_ratio = configured_volume_ratio if config.enable_volume_deduction else Decimal("0")
             amount_ratio = configured_amount_ratio if config.enable_amount_deduction else Decimal("0")
             is_volume_deducted = _volume_deducted(identity, volume_ratio)
-            currency = str(getattr(conversion, "currency", None) or "USD").upper()
-            currency_source = str(getattr(conversion, "currency_source", None) or "system_fallback_usd")
+            # CPS 决策必须使用与全站财务入口一致的 ISO 4217 结算币种校验。
+            # 缺失币种明确回退 USD 并保留来源；非法/已撤销/特殊用途代码直接拒绝，不能静默按两位小数处理。
+            currency, currency_source = resolve_currency(
+                getattr(conversion, "currency", None),
+                source=getattr(conversion, "currency_source", None),
+            )
             deducted_amount, final_amount = _amount_snapshot(
                 original_amount, bool(config.enable_amount_deduction), amount_ratio, currency
             )
