@@ -1288,6 +1288,74 @@ async def test_runner_applies_bounded_lock_waits_on_real_mysql_session(tmp_path:
 
 
 @pytest.mark.asyncio
+async def test_schema_inspector_audits_existing_ledger_without_writes():
+    """真实 MySQL 验证 inspect 可读账本并识别前缀/checksum 漂移，且不写入。"""
+    database = _create_database()
+    try:
+        first_migration = MIGRATION_MANIFEST[0]
+        with _root_connect(database) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    CREATE TABLE platform_schema_migrations (
+                        revision VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                        checksum CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                        status VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                        execution_order INT UNSIGNED NOT NULL,
+                        started_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                        applied_at DATETIME(6) NULL,
+                        error_type VARCHAR(128) NULL,
+                        PRIMARY KEY (revision),
+                        UNIQUE KEY uq_platform_migration_execution_order (execution_order)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                    """
+                )
+                cursor.execute(
+                    "INSERT INTO platform_schema_migrations "
+                    "(revision, checksum, status, execution_order, applied_at) "
+                    "VALUES (%s, %s, 'applied', 1, CURRENT_TIMESTAMP(6))",
+                    (first_migration.revision, first_migration.sha256),
+                )
+
+        app_url = _application_database_url(database)
+        valid = await inspect_mysql_schema(app_url)
+        assert valid["ledger_present"] is True
+        assert valid["ledger_rows"] == 1
+        assert valid["ledger_audit"]["state"] == "valid_prefix_pending"
+        assert valid["ledger_audit"]["blocked"] is True
+        assert valid["ledger_audit"]["applied_revision_count"] == 1
+        assert valid["ledger_audit"]["pending_revision_count"] == len(MIGRATION_MANIFEST) - 1
+
+        with _root_connect(database) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE platform_schema_migrations SET checksum = %s "
+                    "WHERE revision = %s",
+                    ("0" * 64, first_migration.revision),
+                )
+
+        drift = await inspect_mysql_schema(app_url)
+        assert drift["ledger_audit"]["state"] == "checksum_drift"
+        assert drift["ledger_audit"]["blocked"] is True
+        assert drift["schema_fingerprint_sha256"] == valid["schema_fingerprint_sha256"]
+
+        with _root_connect(database) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT revision, checksum, status, execution_order "
+                    "FROM platform_schema_migrations"
+                )
+                assert cursor.fetchone() == (
+                    first_migration.revision,
+                    "0" * 64,
+                    "applied",
+                    1,
+                )
+    finally:
+        _drop_database(database)
+
+
+@pytest.mark.asyncio
 async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
     """真实 MySQL 验证只读诊断可见结构元数据且不改动业务数据或 ledger。"""
     database = _create_database()
