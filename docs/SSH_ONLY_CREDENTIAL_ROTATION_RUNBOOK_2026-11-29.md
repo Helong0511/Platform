@@ -21,7 +21,7 @@
     UNIT='实际服务名.service'
     sudo systemctl show "$UNIT" -p FragmentPath -p User -p Group -p WorkingDirectory -p EnvironmentFiles -p LoadCredential -p LoadCredentialEncrypted
 
-第二条只输出环境变量名称。重点核对 PRODUCTION_ENV、JWT_ALGORITHM、RSA_PRIVATE_KEY_PATH、RSA_PUBLIC_KEY_PATH、RSA_PRIVATE_KEY、RSA_PUBLIC_KEY、CREDENTIALS_DIRECTORY 是否存在，绝不回显值。不要用 `tr ' ' '\n'` 拆分 Environment 字符串，因为带空格的值可能被拆成额外片段。可在管道内解析并只打印键名：
+下面的变量名枚举命令只输出环境变量名称。重点核对 PRODUCTION_ENV、JWT_ALGORITHM、RSA_PRIVATE_KEY_PATH、RSA_PUBLIC_KEY_PATH、RSA_PRIVATE_KEY、RSA_PUBLIC_KEY、CREDENTIALS_DIRECTORY 是否存在，绝不回显值。不要用 `tr ' ' '\n'` 拆分 Environment 字符串，因为带空格的值可能被拆成额外片段。可在管道内解析并只打印键名：
 
     sudo systemctl show "$UNIT" -p Environment --value |
       python3 -c 'import shlex,sys; print("\n".join(sorted({item.split("=",1)[0] for item in shlex.split(sys.stdin.read()) if "=" in item})))'
