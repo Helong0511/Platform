@@ -92,3 +92,33 @@ PR #326 的 MySQL 集成测试已合并，但仍需补足：
 **状态：持续修复并合并 main；生产上线尚未完成。**
 
 当前代码基线与 CI 只能证明仓库代码在指定隔离环境中的验证结果。P0 凭据轮换/撤销、main 分支保护、生产迁移与恢复演练、真实上下游财务对账、Scheduler fencing、全站前端验收及生产部署验证未全部完成前，不得宣称系统达到生产上线条件。
+
+
+## 9. 2026-12-03 后续核验补记（PR #330 合并后）
+
+本节追加记录本快照生成后的新证据；前文第 1 节的旧 main SHA 与旧 run ID 保留为历史快照，不再代表当前 HEAD。
+
+### 9.1 当前 main 与合并后 CI
+
+- 当前 main HEAD：`73387d400447757471296b9149612cf1c8e50a36`。
+- PR #330（`fix(migrations): block automatic ledger bootstrap on legacy databases`）已 squash 合并；合并后 main push 的 Full Audit run `47042786513` 与 Emergency Security run `47042786318` 均已完成。
+- Full Audit：backend、frontend、Python 3.10 / 3.11 / 3.13 Telegram dependency compatibility、Python 3.13 password hash compatibility，全部 completed/success。
+- Emergency Security：Backend security configuration tests、Frontend lint and build，全部 completed/success。
+- PR #330 的关键保护：生产默认完整 manifest 路径下，如果目标库已有业务 BASE TABLE 但没有 `platform_schema_migrations`，Runner 在创建账本之前 fail closed；真实 MySQL 8.0 集成测试验证不会创建 ledger、不会执行待测 migration，且旧业务数据仍保留。
+
+### 9.2 Migration P0 的真实完成边界
+
+PR #330 只关闭了“旧业务库缺少账本时自动创建空账本并重放全部历史 migration”这一危险路径。它**没有**完成 Issue #329 描述的全部目标：
+
+- 尚无只读 schema inventory / fingerprint 命令，不能据此识别旧库已包含哪些 migration 结果。
+- 尚无经过结构逐项比对、人工批准、连续 manifest 前缀约束及审计证据的 baseline adoption 命令。
+- 已有 ledger 的历史记录仍需与实际物理 schema 对照；当前 status 的 ledger current 结论不等于物理 schema 已验证。
+- 生产旧库诊断、生产等价副本 DDL 演练、备份恢复和中断恢复仍未取得证据。
+
+因此 Issue #329 的“安全阻断”已有代码与 CI 证据，但旧库安全接管/升级的完整验收仍未完成；不得因为 Issue 已关闭或 PR 已合并就解除生产迁移门禁。任何旧库仍禁止直接运行 `apply`，也禁止使用包含 DROP 操作的 `sql/platform.sql` 覆盖。
+
+### 9.3 发布结论更新
+
+- 仓库当前 main 的两条合并后 CI 已全绿。
+- 生产上线状态不变：仍未取得生产 SSH 执行证据、生产 schema 只读诊断、备份恢复演练、凭据轮换撤销、main Ruleset 强制保护、CPS 真实下游对账、Scheduler fencing 与全站前端验收证据。
+- **结论：代码基线继续前进，生产上线仍被阻断。**
