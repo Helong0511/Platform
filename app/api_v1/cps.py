@@ -16,6 +16,7 @@ from app.models.models import (
     PostbackForwardLog, PostbackConversion, CPSInboundIpDeniedLog,
 )
 from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
+from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
