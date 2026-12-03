@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from app.db.migrations.ledger import MigrationLedgerError, validate_ledger_rows
-from app.db.migrations.manifest import Migration, validate_manifest
+from app.db.migrations.manifest import Migration, MigrationManifestError, validate_manifest
 from app.db.migrations.planner import plan_migrations
 
 
@@ -49,7 +49,7 @@ def audit_ledger_rows(
             repository_root=root,
             migrations=manifest,
         )
-    except MigrationLedgerError as exc:
+    except MigrationManifestError as exc:
         message = str(exc)
         if "checksum drift" in message:
             state = "checksum_drift"
