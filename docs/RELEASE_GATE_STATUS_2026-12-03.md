@@ -235,11 +235,26 @@ PR #338 只修订执行手册，不是生产凭据变更。JWT RSA/TLS/GAM 新�
 
 **生产上线状态未变：**生产 SSH 升级、旧库 baseline adoption、凭据实际轮换/撤销、main Ruleset、备份恢复、CPS 财务对账、Scheduler fencing 和生产健康检查仍未完成。
 
-## 15. 2026-12-03 旧库 Schema Inventory 扩展（PR #358，待合并）
+## 15. 2026-12-03 旧库 Schema Inventory 扩展（PR #358，已合并）
 
+- PR #357 已合并：running / failed migration ledger 状态分别分类；未知状态按 invalid 阻断，避免旧库基线误放行。
+- PR #358 已合并至 main，提交：`32ac2b0e5ecf1def9546b03b4ea24450bb6104a5`。
 - PR #358 将触发器、存储过程/函数、事件的定义 SHA-256 摘要加入只读 inventory 指纹；不会把可执行 SQL 定义明文输出。
 - 对可见对象存在 NULL 定义摘要时，结果明确标记扩展定义摘要不完整。
-- MySQL information_schema 会按当前账号权限过滤对象；当前实现明确返回 extended_object_visibility_verified=false。即使查询成功，也不能证明不存在被权限隐藏的对象。
-- physical_schema_match_verified=false 与 baseline_adoption_eligible=false 保持不变；此项改动不实现、不授权 baseline adoption。
-- PR 增加 MySQL 8.0 隔离集成测试，创建临时 trigger / procedure / event 并验证对应元数据查询和定义摘要。测试仅在 CI 明确启用的 loopback platform_ci 数据库执行，清理测试对象。
-- PR #358 的 Full Audit / Emergency Security 仍以最新 head 的工作流最终 completed/success 为准；未通过前不得合并。
+- MySQL information_schema 会按当前账号权限过滤对象；当前实现明确返回 `extended_object_visibility_verified=false`。即使查询成功，也不能证明不存在被权限隐藏的对象。
+- `physical_schema_match_verified=false` 与 `baseline_adoption_eligible=false` 保持不变；此项改动不实现、不授权 baseline adoption。
+- PR 增加 MySQL 8.0 隔离集成测试，创建临时 trigger / procedure / event 并验证对应元数据查询和定义摘要。
+- PR #358 合并后 main push：Full Audit run `47078839112` 与 Emergency Security run `47078839084` 均已 completed/success；前端、后端、依赖漏洞审计、兼容性、安全配置和浏览器 E2E 均通过。
+
+## 16. 2026-12-03 当前发布门禁复核
+
+- 当前 main HEAD：`32ac2b0e5ecf1def9546b03b4ea24450bb6104a5`。
+- 通过 GitHub branch API 读取到 `main.protected=false`、`protection.enabled=false`，必需状态检查 enforcement 为 off；PR #226 仍是发布治理阻断项。当前连接没有仓库管理权限，不能替仓库管理员启用规则。
+- Issue #332 的受控 baseline adoption 尚未实现；旧生产库仍禁止直接执行 migration apply，也禁止运行包含 DROP 的 `sql/platform.sql`。
+- Issue #143 的 JWT/TLS/GAM 凭据轮换、消费者切换、旧凭据撤销及 Git 历史清理尚无生产执行证据。
+- Issue #266 的数据库权威租约、单调 fencing epoch 与逐业务副作用 fencing 尚未完成；当前超时锁 fail closed 是保守保护，不等于完整 fencing。
+- Issue #268/#285 的 CPS 真实下游交付、受控补发、金额/数量/币种对账仍需生产验收；不能仅凭 mock API 或单测宣布财务闭环。
+- Issue #272 的 47 个路由矩阵和页面首屏冒烟不等于所有角色、筛选分页、写操作、异常态及真实业务数据验收完成。
+- 生产 SSH 部署、生产等价备份恢复演练、迁移锁/磁盘/耗时评估、systemd/Nginx/健康检查和回滚尚无可核验证据。
+
+**结论：main 代码基线与合并后 CI 已通过；生产上线仍未获准。未完成上述门禁前不得将系统标记为已上线。**
