@@ -142,3 +142,11 @@ def test_snapshot_keyring_parser_rejects_non_base64_characters(monkeypatch):
         json.dumps({"strict-v1": valid_key + "!!!"}),
     )
     assert _key_material() is None
+
+
+@pytest.mark.parametrize("suffix", ["!!!", "not-base64"])
+def test_target_snapshot_rejects_non_base64_ciphertext(snapshot_key, suffix):
+    publisher = SimpleNamespace(postback_url="https://old.example/callback", postback_method="GET")
+    encrypted, version = encrypt_target_snapshot(publisher, "a" * 64, "decision-a")
+    with pytest.raises(ValueError):
+        decrypt_target_snapshot(encrypted + suffix, version, "decision-a")
