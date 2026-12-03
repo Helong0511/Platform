@@ -577,6 +577,15 @@ try {
     await context.close();
   }
 
+  // 未登录访问站点根路径应进入登录页。
+  {
+    const { context, page } = await newPage({ width: 1365, height: 900 });
+    await page.goto(baseURL + '/');
+    await page.waitForURL('**/login', { timeout: 10000 });
+    assert.equal(new URL(page.url()).pathname, '/login');
+    await context.close();
+  }
+
   // 管理端页面矩阵：验证多个独立管理页的深链接、角色守卫和首屏组件可挂载。
   {
     const { context, page } = await newPage({ width: 1365, height: 900 });
@@ -621,6 +630,18 @@ try {
         await pageRoot.waitFor({ timeout: 10000 });
       }
       assert.equal(new URL(page.url()).pathname, route.path, `管理页面深链接错误：${route.path}`);
+    }
+
+    const redirectRoutes = [
+      { path: '/app', expected: '/app/dashboard' },
+      { path: '/app/admin/conversion-log', expected: '/app/admin/postback' },
+      { path: '/app/ad-data', expected: '/app/ad-data/detail-report' },
+      { path: '/app/ad-data/daily-report/ad-unit-country', expected: '/app/ad-data/detail-report' },
+    ];
+    for (const route of redirectRoutes) {
+      await page.goto(baseURL + route.path);
+      await page.waitForURL(`**${route.expected}`, { timeout: 10000 });
+      assert.equal(new URL(page.url()).pathname, route.expected, `路由重定向错误：${route.path}`);
     }
 
     const adDataRoutes = [
@@ -741,7 +762,7 @@ try {
   }
 
   assert.deepEqual(failures, [], '浏览器页面发生未捕获异常');
-  process.stdout.write('Browser E2E passed: login validation, core/system/admin-operations and ad-data route smoke matrices, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
+  process.stdout.write('Browser E2E passed: login validation, core/system/admin-operations/ad-data route and redirect matrices, auth failure/success, admin navigation, Outbox retry eligibility/details, logout, mobile drawer, client RBAC.\n');
 } finally {
   await browser.close();
 }
