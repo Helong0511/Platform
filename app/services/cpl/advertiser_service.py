@@ -51,6 +51,7 @@ def _sanitize_advertiser_for_client(advertiser: Advertiser) -> Advertiser:
     advertiser.email = None
     advertiser.mobile = None
     advertiser.advertiser_params = None
+    advertiser.cps_inbound_ip_whitelist = None
     return advertiser
 
 
@@ -313,12 +314,9 @@ class AdvertiserService(BaseService[Advertiser]):
             advertiser.advertiser_params = advertiser_data['advertiser_params']
         if 'cps_inbound_ip_whitelist' in advertiser_data:
             from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
-            advertiser.cps_inbound_ip_whitelist = ','.join(parse_cps_ip_allowlist(advertiser_data['cps_inbound_ip_whitelist']))
-        if 'cps_inbound_ip_whitelist' in advertiser_data:
-            from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
-            raw_allowlist = advertiser_data['cps_inbound_ip_whitelist']
-            parse_cps_ip_allowlist(raw_allowlist)
-            advertiser.cps_inbound_ip_whitelist = ','.join(parse_cps_ip_allowlist(raw_allowlist))
+            advertiser.cps_inbound_ip_whitelist = ','.join(
+                parse_cps_ip_allowlist(advertiser_data['cps_inbound_ip_whitelist'])
+            )
         if 'is_active' in advertiser_data:
             advertiser.is_active = advertiser_data['is_active']
 
