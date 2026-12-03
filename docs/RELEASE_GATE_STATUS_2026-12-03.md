@@ -222,3 +222,15 @@ PR #338 只修订执行手册，不是生产凭据变更。JWT RSA/TLS/GAM 新�
 ### 13.3 生产发布边界
 
 仓库 CI 与页面冒烟通过不代表生产部署完成。旧库 baseline adoption、生产凭据轮换/撤销、main Ruleset 强制保护、备份恢复演练、CPS 真实上下游财务对账、Scheduler fencing、生产环境配置与健康检查仍未全部验收。
+
+
+## 14. 2026-12-03 后续页面冒烟扩展（PR #349、#350）
+
+- 当前 main HEAD：`bb9a1d5fb7d2a2155cf689d97f1c1e77bfb0364b`（PR #350 合并提交）。
+- PR #349 新增 8 个广告数据路由冒烟：日报总览/国家/广告单元/明细、TB 搜索、后台广告数据行、广告数据健康、导入训练。
+- PR #350 新增 9 个管理操作页冒烟：Postback IP 白名单、短链接、转化扣减、下游测试、点击日志、会话、缓存、斗篷、敏感路径探测。
+- 两个 PR 的 PR-head Full Audit / Emergency Security 均通过；Playwright E2E 与后端测试均成功。
+- 当前路由矩阵已将上述页面标记为浏览器冒烟已覆盖；这仍只代表直接 URL 与页面根组件挂载，不代表筛选、分页、导出、写操作、异常态及真实数据业务验收已完成。
+- PR #350 合并后 main push Full Audit run `47057209120` 与 Emergency Security run `47057209159` 正在运行，最终结论待完成。
+
+**生产上线状态未变：**生产 SSH 升级、旧库 baseline adoption、凭据实际轮换/撤销、main Ruleset、备份恢复、CPS 财务对账、Scheduler fencing 和生产健康检查仍未完成。
