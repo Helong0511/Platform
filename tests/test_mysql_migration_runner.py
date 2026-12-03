@@ -1384,6 +1384,15 @@ async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
                 cursor.execute(
                     "INSERT INTO inspect_child (id, parent_id) VALUES (2, 1)"
                 )
+                cursor.execute(
+                    "CREATE VIEW inspect_parent_view AS "
+                    "SELECT id, code FROM inspect_parent"
+                )
+                cursor.execute(
+                    "CREATE TRIGGER inspect_parent_before_insert "
+                    "BEFORE INSERT ON inspect_parent FOR EACH ROW "
+                    "SET NEW.code = COALESCE(NEW.code, 'trigger-default')"
+                )
 
         app_url = _application_database_url(database)
         first = await inspect_mysql_schema(app_url)
@@ -1394,6 +1403,18 @@ async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
         assert first["ledger_rows"] == 0
         assert first["schema_fingerprint_sha256"] == second["schema_fingerprint_sha256"]
         assert first["table_count"] == 2
+        assert first["endpoint"]["host"] == HOST
+        assert first["endpoint"]["port"] == PORT
+        assert any(
+            row["TABLE_NAME"] == "inspect_parent_view"
+            and len(row["VIEW_DEFINITION_SHA256"]) == 64
+            for row in first["metadata"]["views"]
+        )
+        assert any(
+            row["TRIGGER_NAME"] == "inspect_parent_before_insert"
+            and len(row["ACTION_STATEMENT_SHA256"]) == 64
+            for row in first["metadata"]["triggers"]
+        )
         assert any(
             row["COLUMN_NAME"] == "code"
             for row in first["metadata"]["columns"]
