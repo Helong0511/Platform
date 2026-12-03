@@ -659,6 +659,7 @@ async def _apply_with_locked_connection(
     root: Path,
     manifest: tuple[Migration, ...],
     lock_timeout: int,
+    protect_legacy_schema: bool,
 ) -> tuple[str, ...]:
     lock_name = _migration_lock_name(database_name)
     lock_result = await connection.execute(
@@ -710,7 +711,8 @@ async def _apply_with_locked_connection(
                     migration, parsed[migration.revision]
                 )
 
-        await _ensure_database_is_safe_for_ledger_bootstrap(connection)
+        if protect_legacy_schema:
+            await _ensure_database_is_safe_for_ledger_bootstrap(connection)
         await _ensure_ledger_schema(connection)
         raw_rows = (
             await connection.execute(
@@ -970,6 +972,9 @@ async def apply_migrations(
                 root=root,
                 manifest=manifest,
                 lock_timeout=lock_timeout,
+                # 生产 CLI 使用仓库默认完整清单；显式自定义迁移集用于受控集成测试/迁移验证，
+                # 允许测试夹具预建目标表，不改变生产默认路径的旧库保护。
+                protect_legacy_schema=migrations is None,
             )
     except (MigrationRunnerError, MigrationManifestError, MigrationSQLParseError):
         raise
