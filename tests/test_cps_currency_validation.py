@@ -24,7 +24,7 @@ class _Result:
 
 class _FakeSession:
     def __init__(self, configs):
-        self.execute_results = [configs, None]
+        self.execute_results = [SimpleNamespace(id=500), configs, None]
         self.added = []
 
     async def execute(self, _query):

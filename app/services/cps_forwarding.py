@@ -5,7 +5,13 @@ import json
 from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import select
-from app.models.models import CPSBindingConfig, CPSForwardDecision, PostbackForwardQueue, Publisher
+from app.models.models import (
+    CPSBindingConfig,
+    CPSForwardDecision,
+    PostbackConversion,
+    PostbackForwardQueue,
+    Publisher,
+)
 from app.services.cps_target_snapshot import encrypt_target_snapshot
 from app.core.utils import get_app_now_naive
 from app.core.config import settings
@@ -212,6 +218,17 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
     if not advertiser_id:
         return None
 
+    # 同一转化的所有 CPS 扇出 Worker 必须先锁定同一主记录，再读取决策/队列。
+    # MySQL REPEATABLE READ 下，后续锁定读与普通快照读语义不同；决策和队列去重
+    # 均使用当前读，避免等待锁后仍读到旧快照而重复创建任务。
+    conversion_lock = await db.execute(
+        select(PostbackConversion.id)
+        .where(PostbackConversion.id == conversion.id)
+        .with_for_update()
+    )
+    if conversion_lock.scalars().first() is None:
+        raise RuntimeError("CPS 入队转化记录不存在，拒绝创建决策和下游队列")
+
     configs = (await db.execute(
         select(CPSBindingConfig)
         .where(CPSBindingConfig.advertiser_id == advertiser_id)
@@ -319,7 +336,7 @@ async def enqueue_cps_forward_targets(db, conversion, click_association) -> int 
                 PostbackForwardQueue.conversion_id == conversion.id,
                 PostbackForwardQueue.publisher_id == publisher_id,
                 PostbackForwardQueue.cps_decision_id == existing.id,
-            ).limit(1)
+            ).limit(1).with_for_update()
         )).scalar_one_or_none()
         if queue_exists:
             continue
