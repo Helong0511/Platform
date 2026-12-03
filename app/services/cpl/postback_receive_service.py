@@ -83,6 +83,8 @@ class PostbackReceiveService:
                 db=db,
                 request_ip=client_ip,
             )
+            if result.get("forbidden") is True:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CPS source IP is not allowed")
             raise_if_postback_retryable(result)
             return build_postback_ok_response()
         except HTTPException:
