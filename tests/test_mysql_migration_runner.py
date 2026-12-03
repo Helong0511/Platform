@@ -369,6 +369,54 @@ def test_runner_rejects_reusing_application_database_account():
 
 
 def test_runner_rejects_migration_target_database_different_from_application():
+@pytest.mark.asyncio
+async def test_apply_rejects_existing_legacy_schema_without_migration_ledger(tmp_path: Path):
+    database = _create_database()
+    try:
+        url = _database_url(database)
+        app_url = _application_database_url(database)
+        with _root_connect(database) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "CREATE TABLE legacy_business_data (id BIGINT NOT NULL PRIMARY KEY)"
+                )
+                cursor.execute(
+                    "INSERT INTO legacy_business_data (id) VALUES (1), (2)"
+                )
+            connection.commit()
+
+        migrations = _write_migrations(
+            tmp_path,
+            [("20261110_legacy_guard", "CREATE TABLE must_not_run (id INT PRIMARY KEY);")],
+        )
+        with pytest.raises(MigrationRunnerError, match="已有数据库表但缺少迁移账本"):
+            await apply_migrations(
+                url,
+                application_database_url=app_url,
+                repository_root=tmp_path,
+                migrations=migrations,
+            )
+
+        with _root_connect(database) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM information_schema.TABLES "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'platform_schema_migrations'",
+                    (database,),
+                )
+                assert cursor.fetchone()[0] == 0
+                cursor.execute(
+                    "SELECT COUNT(*) FROM information_schema.TABLES "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'must_not_run'",
+                    (database,),
+                )
+                assert cursor.fetchone()[0] == 0
+                cursor.execute("SELECT COUNT(*) FROM legacy_business_data")
+                assert cursor.fetchone()[0] == 2
+    finally:
+        _drop_database(database)
+
+
     from app.db.migrations.runner import (
         MigrationRunnerError,
         _ensure_distinct_database_account,
