@@ -103,7 +103,7 @@ async def test_cps_fans_out_to_each_active_publisher_with_independent_amount_sna
         _config(2, 22, amount=True, amount_ratio="0.25"),
     ]
     db = _FakeSession(
-        [configs, None, None, None, None],
+        [SimpleNamespace(id=500), configs, None, None, None],
         {11: _publisher(11), 22: _publisher(22)},
     )
 
@@ -137,7 +137,7 @@ async def test_cps_volume_deduction_skips_only_the_target_publisher():
         _config(2, 22),
     ]
     db = _FakeSession(
-        [configs, None, None, None, None],
+        [SimpleNamespace(id=500), configs, None, None, None],
         {11: _publisher(11), 22: _publisher(22)},
     )
 
@@ -152,13 +152,13 @@ async def test_cps_volume_deduction_skips_only_the_target_publisher():
 
 @pytest.mark.asyncio
 async def test_no_cps_binding_returns_legacy_fallback_signal():
-    db = _FakeSession([[]], {})
+    db = _FakeSession([SimpleNamespace(id=500), []], {})
     assert await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9}) is None
 
 
 @pytest.mark.asyncio
 async def test_cps_configuration_storage_failure_propagates_fail_closed():
-    db = _FakeSession([RuntimeError("database unavailable")], {})
+    db = _FakeSession([SimpleNamespace(id=500), RuntimeError("database unavailable")], {})
     with pytest.raises(RuntimeError):
         await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})
 
@@ -284,7 +284,7 @@ async def test_terminal_cps_decision_is_never_requeued(status):
         publisher_id=11,
     )
     db = _FakeSession(
-        [[_config(1, 11)], existing],
+        [SimpleNamespace(id=500), [_config(1, 11)], existing],
         {11: _publisher(11)},
     )
 
@@ -320,7 +320,7 @@ def test_cps_worker_only_allows_forward_pending_decisions(decision, status, allo
 async def test_cps_target_fingerprint_unavailable_is_parked_before_queue_creation(monkeypatch):
     monkeypatch.setattr(settings, "SECRET_KEY", "")
     configs = [_config(1, 11)]
-    db = _FakeSession([configs, None], {11: _publisher(11)})
+    db = _FakeSession([SimpleNamespace(id=500), configs, None], {11: _publisher(11)})
 
     queued = await enqueue_cps_forward_targets(db, _conversion(), {"advertiser_id": 9})
 
