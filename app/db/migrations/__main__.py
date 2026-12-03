@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -63,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     subparsers.add_parser("validate", help="validate manifest and SQL statement boundaries (offline)")
     subparsers.add_parser("apply", help="apply pending migrations using a protected migration credential")
     subparsers.add_parser("status", help="read migration ledger status without changing schema")
+    subparsers.add_parser("inspect", help="read-only schema inventory and SHA-256 fingerprint")
     args = parser.parse_args(argv)
 
     if args.command == "validate":
@@ -70,6 +72,39 @@ def main(argv: list[str] | None = None) -> int:
             return _validate()
         except (MigrationManifestError, MigrationSQLParseError, RuntimeError, OSError) as exc:
             print(f"Migration validation failed: {exc}", file=sys.stderr)
+            return 1
+
+    if args.command == "inspect":
+        try:
+            application_database_url = _read_credential(
+                "application-database-url",
+                "DATABASE_URL",
+                "SQLALCHEMY_DATABASE_URI",
+            )
+        except RuntimeError as exc:
+            print(f"Migration schema inspect failed: {exc}", file=sys.stderr)
+            return 1
+        if not application_database_url:
+            print(
+                "Migration schema inspect failed: application database credential is required.",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            from app.db.migrations.schema_inspector import inspect_mysql_schema
+
+            inventory = asyncio.run(inspect_mysql_schema(application_database_url))
+            print(json.dumps(inventory, ensure_ascii=False, indent=2, default=str))
+            print(
+                "READ ONLY: no business rows, schema objects, or migration ledger records were modified.",
+                file=sys.stderr,
+            )
+            return 0
+        except (RuntimeError, ValueError, OSError) as exc:
+            print(
+                f"Migration schema inspect failed: {type(exc).__name__}",
+                file=sys.stderr,
+            )
             return 1
 
     if args.command == "status":
