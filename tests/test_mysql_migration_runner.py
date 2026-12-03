@@ -1408,7 +1408,9 @@ async def test_schema_inspector_is_read_only_and_reports_real_mysql_structure():
         ]
         assert first["schema_fingerprint_sha256"] == second["schema_fingerprint_sha256"]
         assert first["table_count"] == 2
-        assert first["endpoint"]["host"] == HOST
+        assert first["endpoint"]["host"] == "redacted"
+        assert first["endpoint"]["host_fingerprint"]
+        assert HOST not in str(first["endpoint"])
         assert first["endpoint"]["port"] == PORT
         assert any(
             row["TABLE_NAME"] == "inspect_parent_view"
