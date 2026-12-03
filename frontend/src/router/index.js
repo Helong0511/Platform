@@ -362,7 +362,8 @@ const routes = [
         path: 'admin/sessions',
         name: 'SessionManagement',
         component: SessionManagement,
-        meta: { requiresAuth: true }
+        // 会话管理属于管理员系统功能，不能仅凭已登录状态开放给客户账号。
+        meta: { requiresAdmin: true }
       },
       {
         path: 'admin/telegram-notification-config',
