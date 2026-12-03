@@ -275,3 +275,34 @@ PR #338 只修订执行手册，不是生产凭据变更。JWT RSA/TLS/GAM 新�
 ### 17.2 发布结论
 
 **当前 main 代码与合并后 Full Audit / Emergency Security CI 已通过；生产上线仍未完成。** P0 凭据轮换/撤销与历史处置、main Ruleset、旧库 baseline adoption、生产备份恢复与迁移演练、CPS 真实下游财务对账、Scheduler fencing、全站前端逐角色验收及生产部署健康检查仍需取得可核验证据。
+
+
+## 18. 2026-12-03 CPS 快照编码加固与合并后 CI（PR #363、#364）
+
+### 18.1 当前 main 基线与 CI
+
+- 当前 main HEAD：`e452a0025aa30d6d6bf732757459ae5d299c23d0`（PR #364 合并提交）。
+- PR #363 已合并：CPS 快照加密密钥使用严格 URL-safe Base64 解码，拒绝非法字符；有效 32 字节密钥格式保持兼容。
+- PR #364 已合并：CPS 加密快照密文解密同样使用严格 URL-safe Base64 校验，并增加尾随非法字符/畸形后缀回归测试；AES-GCM、AAD 与投递语义未放宽。
+- PR #363 合并后 main push：Full Audit run `47086230969` 的 6 项任务全部 completed/success；Emergency Security run `47086230975` 的 2 项任务全部 completed/success。
+- PR #364 合并后 main push：Full Audit run `47087227761` 的 backend、frontend、Python 3.10/3.11/3.13 Telegram 依赖兼容性及 Python 3.13 密码哈希兼容性共 6 项全部 completed/success；Emergency Security run `47087227763` 的后端安全配置与前端 lint/build 共 2 项全部 completed/success。
+
+### 18.2 前端路由文档一致性
+
+- 复核发现路由矩阵顶部已将顶层 404 标为浏览器冒烟已覆盖，但文末历史补记仍写“顶层 404 路由仍待覆盖”，形成文档内部矛盾。
+- 本轮同步修正文案：PR #362 已覆盖未知路径 404 标题、Dashboard 返回链接及点击后的真实路由跳转。
+- 该项仅修正文档状态一致性；47 个子路由的页面首屏冒烟仍不等于完整业务验收，真实 API、异常态、筛选分页、写操作、角色边界和生产数据验收仍需按矩阵继续完成。
+
+### 18.3 未解除的生产上线阻断
+
+- Issue #143：JWT/TLS/GAM 新凭据部署、全消费者切换、旧凭据撤销及完整 Git 历史/refs/artifacts 清理仍无生产执行证据。
+- Issue #226：main Branch API 仍返回 `protected=false`，必需状态检查 enforcement 为 off；须由仓库管理员启用 Ruleset 并复核。
+- Issue #332：只读 Schema Inventory 已扩展，但受控 baseline adoption 尚未实现；旧生产库仍禁止直接执行 migration apply，禁止用 `sql/platform.sql` 覆盖。
+- Issues #268/#285：CPS 代码层加密快照与受控补发保护增强，不代表真实下游投递、双人核验、金额/数量/币种逐笔对账或生产放量已验收；Retry Outbox Worker 必须继续默认关闭。
+- Issue #266：通用 Scheduler 的完整 DB 权威 fencing epoch 与每个业务副作用边界仍未完成。
+- Issue #272：路由冒烟覆盖不等于全站逐角色、真实 API 和交互验收完成。
+- 生产 SSH、迁移副本演练、数据库/Redis 备份恢复、systemd/Nginx 健康检查、监控告警、回滚和业务冒烟仍未取得可核验证据。
+
+### 18.4 发布结论
+
+**当前 main 的 PR #363/#364 合并后 Full Audit 与 Emergency Security 均已全绿；生产上线仍未完成。** 本节的 CI 证据只覆盖隔离 CI 环境。不得据此开启 CPS Worker、执行旧生产库迁移、宣称凭据已轮换，或将系统标记为已上线。
