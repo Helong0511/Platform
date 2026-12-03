@@ -238,6 +238,7 @@ class AdvertiserService(BaseService[Advertiser]):
             email=advertiser_data.get('email'),
             mobile=advertiser_data.get('mobile'),
             advertiser_params=advertiser_data.get('advertiser_params'),
+            cps_inbound_ip_whitelist=advertiser_data.get('cps_inbound_ip_whitelist'),
             is_active=advertiser_data.get('is_active', True)
         )
 
@@ -308,6 +309,11 @@ class AdvertiserService(BaseService[Advertiser]):
             advertiser.mobile = advertiser_data['mobile']
         if 'advertiser_params' in advertiser_data:
             advertiser.advertiser_params = advertiser_data['advertiser_params']
+        if 'cps_inbound_ip_whitelist' in advertiser_data:
+            from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
+            raw_allowlist = advertiser_data['cps_inbound_ip_whitelist']
+            parse_cps_ip_allowlist(raw_allowlist)
+            advertiser.cps_inbound_ip_whitelist = ','.join(parse_cps_ip_allowlist(raw_allowlist))
         if 'is_active' in advertiser_data:
             advertiser.is_active = advertiser_data['is_active']
 
