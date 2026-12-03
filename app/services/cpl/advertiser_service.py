@@ -235,7 +235,9 @@ class AdvertiserService(BaseService[Advertiser]):
 
         # 创建广告主前完整校验白名单；非法项不得被静默忽略。
         from app.services.cps_inbound_ip_guard import parse_cps_ip_allowlist
-        normalized_allowlist = ','.join(parse_cps_ip_allowlist(advertiser_data.get('cps_inbound_ip_whitelist')))
+        normalized_allowlist = ','.join(
+            parse_cps_ip_allowlist(advertiser_data.get('cps_inbound_ip_whitelist'))
+        )
         advertiser = Advertiser(
             advertiser_name=advertiser_data['advertiser_name'],
             email=advertiser_data.get('email'),
