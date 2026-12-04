@@ -25,14 +25,20 @@
 | 操作系统 | Ubuntu 22.04.5 LTS，Jammy |
 | 内核 | Linux 5.15.0-190-generic，x86_64 |
 | CPU | 4 vCPU |
-| 内存 | 约 3.6 GiB；当时 available 约 3.0 GiB；未配置 Swap |
-| 根分区 | ext4，50 GB；当时可用约 39 GB |
+| 内存 | 约 3.6 GiB；第一次盘点 available 约 3.0 GiB；未配置 Swap |
+| 根分区 | ext4，50 GB；第一次盘点可用约 39 GB |
 | Nginx | active，监听 TCP 80/443 |
 | PostgreSQL | PostgreSQL 16，监听 127.0.0.1:5432 |
-| Redis | 监听 127.0.0.1:6379 |
+| PostgreSQL 数据库 | `aggrelay`、`postgres`（模板库已排除） |
+| PostgreSQL 可登录角色 | `aggrelay_api`、`postgres` |
+| Redis | 监听 127.0.0.1:6379；本次 INFO 命令未输出版本/内存字段，Redis 状态仍需补查 |
 | 其他 API | `aggrelay-go.service`，监听 127.0.0.1:18080 |
+| 现有项目目录 | `/data/Aggrelay`，属主/属组 `aggrelay:aggrelay` |
+| 现有项目子目录 | `backups`、`bin`、`files`、`logs`、`go`、`.cache`、`.config` |
+| 现有服务用户 | `aggrelay` |
+| 现有 systemd 限制 | `GOMEMLIMIT=384MiB`、`GOMAXPROCS=2`、`MemoryHigh=512M`、`MemoryMax=768M`、`LimitNOFILE=8192` |
 | 现有站点 | Nginx 配置摘要显示域名 `yh-ad.com`、网站目录 `/var/www/aggrelay`、代理目标 `127.0.0.1:18080` |
-| Platform 目录 | 盘点时 `/data/Platform` 不存在 |
+| Platform 目录 | 两次盘点均未发现 `/data/Platform` |
 
 当前运行服务还包括 cron、ntp、ssh、systemd、PostgreSQL 16、Redis、Nginx、aggrelay-go 等。不得将它们视为 Platform 专属服务。
 
@@ -71,16 +77,16 @@ redis-cli INFO memory | grep -E 'used_memory_human|maxmemory_human'
 - systemd：使用独立 unit，例如 `platform-test.service`；不得修改 `aggrelay-go.service`。
 - 应用监听：仅绑定 `127.0.0.1`，使用重新核实空闲的独立端口；禁止直接占用 80/443/18080。
 - Nginx：新增独立站点文件和独立 server_name；先执行 `nginx -t`，确认只影响新增配置后再 reload。不得替换现有站点文件。
-- PostgreSQL：先盘点数据库、角色、连接数、磁盘与内存预算；经批准后为测试实例创建独立数据库和最小权限角色。不得复用其他项目数据库或修改全局参数。
+- PostgreSQL：先盘点数据库、角色、连接数、磁盘与内存预算；经批准后为测试实例创建独立数据库和最小权限角色。不得复用 `aggrelay` 数据库或 `aggrelay_api` 角色，不得修改全局参数。
 - Redis：优先为测试实例分配独立 Redis 实例；若资源不足且确需共享，必须先确认应用支持独立 key prefix、独立 ACL 用户、内存上限和 eviction 策略。不得清理共享 Redis。
 - 日志和上传：使用独立目录并设置容量/保留策略，避免日志或上传文件耗尽共享磁盘。
 - 域名：必须由运维人员确认专用测试域名及 DNS 指向；不能将现有 `yh-ad.com` 或旧项目域名擅自改作 Platform 域名。
 
 ## 5. 资源预算与保护
 
-该服务器约 3.6 GiB 内存且无 Swap，已运行 PostgreSQL、Redis、Nginx 和其他 API。不要按空白服务器规划资源，也不要直接启动全部后台 worker。
+该服务器约 3.6 GiB 内存且无 Swap，已运行 PostgreSQL、Redis、Nginx 和其他 API。Aggrelay 的 systemd 限制最高为 768 MiB，但这不是系统空闲内存的完整统计；部署前仍需读取各进程实际 RSS、PostgreSQL 配置/连接数和 Redis 内存信息。
 
-部署前应根据实际服务 RSS、PostgreSQL shared_buffers/连接数、Redis maxmemory、应用进程数和峰值任务并发计算总内存预算。必须保留系统与既有项目的安全余量；若无法证明不会争抢资源，应改用独立测试主机或暂缓部署。
+不要按空白服务器规划资源，也不要直接启动全部后台 worker。必须保留系统与既有项目的安全余量；若无法证明不会争抢资源，应改用独立测试主机或暂缓部署。
 
 初次验证应采用单实例、低并发、受限 worker、有限连接池和明确的 CPU/内存/文件描述符上限。任何资源限制都应通过 systemd 独立 unit 配置，不得修改其他项目的 unit。
 
@@ -99,9 +105,9 @@ redis-cli INFO memory | grep -E 'used_memory_human|maxmemory_human'
 ## 7. 当前阻断项
 
 - `/data/Platform` 在盘点时不存在，尚未创建或部署。
-- 服务器完整目录、现有服务 unit、PostgreSQL 数据库/角色清单、Redis 内存配置尚待补充盘点。
-- Platform 实际数据库依赖、部署命令、所需后台 worker 和资源预算必须以仓库当前 `main` 文档及代码为准。
+- Redis INFO 命令没有返回所需版本与内存字段，需确认是否启用了 Redis ACL/认证，不能为了排查而回显密码。
+- Platform 实际数据库依赖、部署命令、所需后台 worker 和资源预算必须以仓库当前 `main` 代码及文档为准。
 - 专用测试域名尚未确认；当前已发现的 `yh-ad.com` 属于现有站点，不能擅自复用。
 - 未执行任何数据库迁移、凭据轮换、Nginx reload、systemd restart 或生产部署。
 
-**结论：当前服务器适合继续做隔离可行性评估；在完成剩余盘点和部署设计之前，不应直接安装或启动 Platform。**
+**结论：当前服务器适合继续做隔离可行性评估；在完成 Redis 状态核实、Platform 部署依赖审查和域名确认之前，不应直接安装或启动 Platform。**
