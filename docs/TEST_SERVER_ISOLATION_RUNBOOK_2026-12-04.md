@@ -59,6 +59,20 @@
 **因此，当前测试服务器还不具备直接运行 Platform 的数据库条件。** 若要继续使用该机，必须先评估是否能在不影响 Aggrelay 的前提下，提供独立 MySQL 8 测试实例及其内存/磁盘预算。Redis 版本和内存信息也尚未确认。未经资源评估和明确授权，不得安装或启动 MySQL/Redis 新实例。
 
 
+
+## 2.2 第二轮只读检查补充
+
+用户随后补充的只读检查结果：
+
+- 未发现 `mysql`、`mysqld` 命令，也未发现 MySQL/MariaDB systemd unit 或安装包输出；当前没有证据表明 MySQL Server 已安装。
+- Python 为 3.10.12，满足 Platform README 声明的 Python 3.10–3.13 范围。
+- Node.js 为 20.20.2、npm 为 10.8.2；低于 README 建议的 Node.js 22 LTS。不能在共享服务器上直接升级全局 Node；应在独立构建环境构建前端静态资源，或采用独立 Node 22 安装路径并评估资源。
+- Redis `PING` 和 `INFO` 均返回 `NOAUTH Authentication required`。这表示 Redis 要求认证，不表示 Redis 宕机；版本、内存、ACL/访问策略仍未核实。不要尝试猜测密码、读取配置秘密或回显认证凭据。
+- PostgreSQL `shared_buffers=256MB`、`max_connections=60`。Platform 不使用 PostgreSQL，因此这些参数不能满足其 MySQL 依赖。
+- 进程 RSS 快照中 Aggrelay API 约 30 MiB、PostgreSQL 主进程约 36 MiB；单次 RSS 不能代表服务完整峰值或安全余量。
+
+**资源结论更新：** 这台机器没有 MySQL，Node 版本也不是 README 推荐版本；Redis 认证信息未知。虽然 Python 版本兼容，但目前仍不具备可直接部署 Platform 的完整条件。尤其不应在这台仅约 3.6 GiB RAM、无 Swap 且承载其他项目的主机上未经压测就安装 MySQL 并启动 Platform 全套 worker。
+
 ## 3. 部署前必须重新盘点
 
 以具备必要权限的运维账号执行；这些命令只读取状态：
