@@ -208,6 +208,16 @@ function openCreate() {
 }
 function openEdit(row) {
   editingId.value = row.id;
+  options.advertisers = mergeOptions(
+    options.advertisers,
+    [{ id: row.advertiser_id, name: row.advertiser_name }],
+    [filters.advertiser_id, row.advertiser_id]
+  );
+  options.publishers = mergeOptions(
+    options.publishers,
+    [{ id: row.publisher_id, name: row.publisher_name }],
+    [filters.publisher_id, row.publisher_id]
+  );
   Object.assign(form, {
     advertiser_id: row.advertiser_id, publisher_id: row.publisher_id,
     is_active: row.is_active, enable_volume_deduction: row.enable_volume_deduction,
