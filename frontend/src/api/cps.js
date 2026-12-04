@@ -5,8 +5,8 @@ import { withCsrfMutate } from '@/utils/csrfMutate';
 export function getCpsBindings(params = {}) {
   return request({ url: '/api/v1/cps/bindings', method: 'get', params });
 }
-export function getCpsBindingOptions() {
-  return request({ url: '/api/v1/cps/options', method: 'get' }, { returnDataOnly: true });
+export function getCpsBindingOptions(params = {}) {
+  return request({ url: '/api/v1/cps/options', method: 'get', params }, { returnDataOnly: true });
 }
 export function createCpsBinding(data) {
   return withCsrfMutate(() => request({ url: '/api/v1/cps/bindings', method: 'post', data }, { returnDataOnly: true }));
