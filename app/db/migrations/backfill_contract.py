@@ -16,7 +16,7 @@ class MigrationBackfillContractError(ValueError):
 
 
 def _normalized_event_key_statement(statement: str) -> str:
-    return re.sub(r"\\s+", " ", statement).strip().casefold().rstrip(";")
+    return re.sub(r"\s+", " ", statement).strip().casefold().rstrip(";")
 
 
 def is_event_key_backfill_statement(statement: str) -> bool:
@@ -24,7 +24,7 @@ def is_event_key_backfill_statement(statement: str) -> bool:
     normalized = _normalized_event_key_statement(statement)
     return (
         normalized.startswith("update third_party_report_logs set event_key = sha2(")
-        and re.search(r"\\bwhere event_key is null$", normalized) is not None
+        and re.search(r"\bwhere event_key is null$", normalized) is not None
     )
 
 
