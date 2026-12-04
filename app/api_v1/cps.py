@@ -462,13 +462,39 @@ async def list_cps_forward_logs(
 
 
 @router.get("/options")
-async def binding_options(db: AsyncSession = Depends(get_db)):
-    advertisers = (await db.execute(select(Advertiser.id, Advertiser.advertiser_name).order_by(Advertiser.advertiser_name))).all()
-    publishers = (await db.execute(select(Publisher.id, Publisher.publisher_name).order_by(Publisher.publisher_name))).all()
+async def binding_options(
+    advertiser_keyword: Optional[str] = Query(None, max_length=100),
+    publisher_keyword: Optional[str] = Query(None, max_length=100),
+    limit: int = Query(100, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+):
+    """为 CPS 选择器提供有界远程搜索，禁止一次加载全部广告主/渠道。"""
+    bounded_limit = min(max(int(limit), 1), 100)
+    advertiser_query = select(
+        Advertiser.id, Advertiser.advertiser_name
+    ).order_by(Advertiser.advertiser_name, Advertiser.id).limit(bounded_limit)
+    publisher_query = select(
+        Publisher.id, Publisher.publisher_name
+    ).order_by(Publisher.publisher_name, Publisher.id).limit(bounded_limit)
+
+    advertiser_term = (advertiser_keyword or "").strip()
+    publisher_term = (publisher_keyword or "").strip()
+    if advertiser_term:
+        advertiser_query = advertiser_query.where(
+            Advertiser.advertiser_name.startswith(advertiser_term, autoescape=True)
+        )
+    if publisher_term:
+        publisher_query = publisher_query.where(
+            Publisher.publisher_name.startswith(publisher_term, autoescape=True)
+        )
+
+    advertisers = (await db.execute(advertiser_query)).all()
+    publishers = (await db.execute(publisher_query)).all()
     return {
         "success": True,
         "data": {
             "advertisers": [{"id": row.id, "name": row.advertiser_name} for row in advertisers],
             "publishers": [{"id": row.id, "name": row.publisher_name} for row in publishers],
         },
+        "limit": bounded_limit,
     }

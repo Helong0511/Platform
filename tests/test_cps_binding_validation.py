@@ -38,3 +38,37 @@ def test_cps_binding_id_rejects_ambiguous_or_non_positive_values(value):
     with pytest.raises(HTTPException) as exc:
         _positive_id(value, "advertiser_id")
     assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_cps_binding_options_queries_are_bounded_and_searchable():
+    from app.api_v1.cps import binding_options
+
+    class FakeResult:
+        def all(self):
+            return []
+
+    class FakeSession:
+        def __init__(self):
+            self.statements = []
+
+        async def execute(self, statement):
+            self.statements.append(statement)
+            return FakeResult()
+
+    db = FakeSession()
+    response = await binding_options(
+        advertiser_keyword="AIS",
+        publisher_keyword="partner",
+        limit=500,
+        db=db,
+    )
+
+    assert len(db.statements) == 2
+    advertiser_sql = str(db.statements[0])
+    publisher_sql = str(db.statements[1])
+    assert "LIMIT" in advertiser_sql.upper()
+    assert "LIMIT" in publisher_sql.upper()
+    assert "advertiser_name" in advertiser_sql and "LIKE" in advertiser_sql.upper()
+    assert "publisher_name" in publisher_sql and "LIKE" in publisher_sql.upper()
+    assert response["limit"] == 100
