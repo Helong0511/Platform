@@ -481,11 +481,11 @@ async def binding_options(
     publisher_term = (publisher_keyword or "").strip()
     if advertiser_term:
         advertiser_query = advertiser_query.where(
-            Advertiser.advertiser_name.ilike(f"%{advertiser_term}%")
+            Advertiser.advertiser_name.startswith(advertiser_term, autoescape=True)
         )
     if publisher_term:
         publisher_query = publisher_query.where(
-            Publisher.publisher_name.ilike(f"%{publisher_term}%")
+            Publisher.publisher_name.startswith(publisher_term, autoescape=True)
         )
 
     advertisers = (await db.execute(advertiser_query)).all()
