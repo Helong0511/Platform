@@ -76,24 +76,23 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "inspect":
         try:
-            application_database_url = _read_credential(
-                "application-database-url",
-                "DATABASE_URL",
-                "SQLALCHEMY_DATABASE_URI",
+            schema_inspection_database_url = _read_credential(
+                "schema-inspection-database-url",
+                "SCHEMA_INSPECT_DATABASE_URL",
             )
         except RuntimeError as exc:
             print(f"Migration schema inspect failed: {exc}", file=sys.stderr)
             return 1
-        if not application_database_url:
+        if not schema_inspection_database_url:
             print(
-                "Migration schema inspect failed: application database credential is required.",
+                "Migration schema inspect failed: dedicated read-only schema inspection credential is required.",
                 file=sys.stderr,
             )
             return 2
         try:
             from app.db.migrations.schema_inspector import inspect_mysql_schema
 
-            inventory = asyncio.run(inspect_mysql_schema(application_database_url))
+            inventory = asyncio.run(inspect_mysql_schema(schema_inspection_database_url))
             print(json.dumps(inventory, ensure_ascii=False, indent=2, default=str))
             print(
                 "READ ONLY: no business rows, schema objects, or migration ledger records were modified.",
