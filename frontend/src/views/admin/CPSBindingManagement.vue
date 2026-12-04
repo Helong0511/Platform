@@ -146,23 +146,24 @@ function applyFilters() {
   page.value = 1;
   load();
 }
-function mergeOptions(existing, incoming, selectedId) {
+function mergeOptions(existing, incoming, selectedIds = []) {
   const merged = new Map();
-  for (const item of [...(incoming || []), ...(existing || [])]) {
-    if (item?.id != null && !merged.has(item.id)) merged.set(item.id, item);
+  for (const item of incoming || []) {
+    if (item?.id != null) merged.set(item.id, item);
   }
-  const result = Array.from(merged.values()).slice(0, 199);
-  if (selectedId != null && !result.some(item => item.id === selectedId)) {
+  // 只保留本次远程搜索结果和当前已选项，避免旧关键词结果累积成超大下拉列表。
+  for (const selectedId of selectedIds) {
+    if (selectedId == null || merged.has(selectedId)) continue;
     const selected = (existing || []).find(item => item.id === selectedId);
-    if (selected) result.push(selected);
+    if (selected) merged.set(selected.id, selected);
   }
-  return result;
+  return Array.from(merged.values());
 }
 async function loadOptions() {
   try {
     const result = unwrap(await getCpsBindingOptions({ limit: 100 }));
-    options.advertisers = mergeOptions(options.advertisers, result.advertisers || [], filters.advertiser_id ?? form.advertiser_id);
-    options.publishers = mergeOptions(options.publishers, result.publishers || [], filters.publisher_id ?? form.publisher_id);
+    options.advertisers = mergeOptions(options.advertisers, result.advertisers || [], [filters.advertiser_id, form.advertiser_id]);
+    options.publishers = mergeOptions(options.publishers, result.publishers || [], [filters.publisher_id, form.publisher_id]);
   } catch (error) {
     ElMessage.error(error?.message || '加载上下游列表失败');
   }
@@ -178,10 +179,10 @@ async function searchOptions(kind, keyword = '') {
     else params.publisher_keyword = keyword;
     const result = unwrap(await getCpsBindingOptions(params));
     if (!sequenceIsCurrent()) return;
-    const selectedId = isAdvertiser
-      ? (filters.advertiser_id ?? form.advertiser_id)
-      : (filters.publisher_id ?? form.publisher_id);
-    options[kind] = mergeOptions(options[kind], result[kind] || [], selectedId);
+    const selectedIds = isAdvertiser
+      ? [filters.advertiser_id, form.advertiser_id]
+      : [filters.publisher_id, form.publisher_id];
+    options[kind] = mergeOptions(options[kind], result[kind] || [], selectedIds);
   } catch (error) {
     if (sequenceIsCurrent()) ElMessage.error(error?.message || '搜索上下游失败');
   } finally {
