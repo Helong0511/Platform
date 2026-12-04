@@ -42,6 +42,23 @@
 
 当前运行服务还包括 cron、ntp、ssh、systemd、PostgreSQL 16、Redis、Nginx、aggrelay-go 等。不得将它们视为 Platform 专属服务。
 
+
+
+## 2.1 与 Platform 当前技术栈的关键差异（已核对 main）
+
+仓库当前 `README.md`、`requirements.txt`、`systemd/Platform-backend.service`、`systemd/Platform-scheduler.service` 和 `systemd/Platform-migrate.service` 已核对：
+
+- Platform 后端使用 Python 3.10–3.13、FastAPI、SQLAlchemy Async。
+- 数据库明确要求 **MySQL 8.0.16+ / InnoDB**；数据库驱动为 `aiomysql` / `pymysql`。
+- 缓存/队列辅助要求 Redis 7.x。
+- 前端为 Vue 3 / Vite 7，README 建议 Node.js 22 LTS。
+- 生产运行方式为 Ubuntu + systemd + Gunicorn/Uvicorn + Nginx；不使用 Docker。
+- 当前生产 unit 默认使用 `/data/Platform`、`www-data`、`/etc/platform/` 下的凭据路径；这些配置不能未经改造直接部署到共享测试服务器。
+- 当前服务器盘点只发现 PostgreSQL 16，活动服务清单中没有 MySQL 服务，监听端口清单中没有 TCP 3306；不能把 PostgreSQL 当作兼容替代品。
+
+**因此，当前测试服务器还不具备直接运行 Platform 的数据库条件。** 若要继续使用该机，必须先评估是否能在不影响 Aggrelay 的前提下，提供独立 MySQL 8 测试实例及其内存/磁盘预算。Redis 版本和内存信息也尚未确认。未经资源评估和明确授权，不得安装或启动 MySQL/Redis 新实例。
+
+
 ## 3. 部署前必须重新盘点
 
 以具备必要权限的运维账号执行；这些命令只读取状态：
