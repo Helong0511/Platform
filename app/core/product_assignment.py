@@ -401,21 +401,44 @@ async def transfer_product_assignment(
     return new_assignment, closed
 
 
+def resolve_client_id_for_date(
+    assignments: Sequence[tuple[int, date, date | None]],
+    target_date: date,
+) -> int | None:
+    """
+    从产品分配历史中解析指定日期的唯一归属。
+
+    日期区间采用闭区间 [start_date, end_date]；end_date=None 表示无结束日期。
+    一旦发现多个记录同时覆盖目标日期，必须失败关闭，不能按开始日期排序后
+    静默选择其中一条，否则可能把广告数据归属到错误客户。
+    """
+    matches = [
+        (client_id, start_date, end_date)
+        for client_id, start_date, end_date in assignments
+        if start_date <= target_date
+        and (end_date is None or end_date >= target_date)
+    ]
+    if len(matches) > 1:
+        details = ", ".join(
+            f"client_id={client_id} [{start_date}, {end_date or '当前有效'}]"
+            for client_id, start_date, end_date in matches
+        )
+        raise ValueError(
+            f"产品在 {target_date} 存在 {len(matches)} 条重叠分配记录，"
+            f"无法安全确定客户归属：{details}"
+        )
+    return matches[0][0] if matches else None
+
+
 async def get_client_id_for_date(
     db: AsyncSession,
     product_id: int,
     target_date: date
 ) -> int | None:
     """
-    获取产品在指定日期的客户ID
-    
-    Args:
-        db: 数据库会话
-        product_id: 产品ID
-        target_date: 目标日期
-    
-    Returns:
-        int | None: 客户ID，如果找不到则返回None
+    获取产品在指定日期的客户ID。
+
+    如果该日期存在多条有效分配记录，抛出 ValueError，禁止静默选择客户。
     """
     query = select(ProductAssignment).where(
         and_(
@@ -423,17 +446,19 @@ async def get_client_id_for_date(
             ProductAssignment.start_date <= target_date,
             or_(
                 ProductAssignment.end_date.is_(None),
-                ProductAssignment.end_date >= target_date  # 使用 >= 确保日期连续覆盖，避免空窗期
+                ProductAssignment.end_date >= target_date
             )
         )
-    ).order_by(ProductAssignment.start_date.desc())
-    
+    )
     result = await db.execute(query)
-    assignment = result.scalars().first()
-    
-    if assignment:
-        return assignment.client_id
-    return None
+    assignments = result.scalars().all()
+    return resolve_client_id_for_date(
+        [
+            (assignment.client_id, assignment.start_date, assignment.end_date)
+            for assignment in assignments
+        ],
+        target_date,
+    )
 
 
 def resolve_product_current_owner(
