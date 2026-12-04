@@ -884,3 +884,18 @@ python -m app.db.migrations inspect 除 ledger 是否存在及记录数外，还
 
 
 视图完整性检查会将 `information_schema.TABLES` 中可见的 VIEW 数量与 `information_schema.VIEWS` 返回的定义摘要数量逐一核对；缺少行或定义摘要为 NULL 均标记 `view_definitions_complete=false`，不会因空结果集合而误报完整。
+
+## 20. Schema Inspect 必须使用独立只读凭据（2026-12-04）
+
+`python -m app.db.migrations inspect` 仅用于旧库只读盘点，不得复用应用运行账号或迁移账号。CLI 现在只接受独立的 `SCHEMA_INSPECT_DATABASE_URL`，systemd 环境优先从 `LoadCredential` 文件 `schema-inspection-database-url` 读取；缺少该凭据时直接退出，不回退到 `DATABASE_URL` 或 `SQLALCHEMY_DATABASE_URI`。
+
+建议该账号仅授予目标 schema 所需的 `SELECT` 以及读取 `information_schema` 所需的元数据可见权限；根据实际需要单独核验 `SHOW VIEW`、触发器、例程和事件定义的可见性。不要授予 INSERT、UPDATE、DELETE、CREATE、ALTER、DROP、TRIGGER、EVENT 或例程管理权限。注意：MySQL `information_schema` 会按账号权限过滤对象，命令输出中的 `extended_object_visibility_verified=false` 仍是硬阻断，不能仅凭 inspect 成功或 fingerprint 存在执行 baseline adoption。
+
+示例（仅示意，凭据应通过受控文件注入，不要把真实密码写入 shell 历史）：
+
+```bash
+export SCHEMA_INSPECT_DATABASE_URL='mysql+asyncmy://<schema_inspector>:<password>@<db-host>:3306/platform?charset=utf8mb4'
+python -m app.db.migrations inspect
+```
+
+本次修复的回归测试明确验证：即使 `DATABASE_URL` 与 `SQLALCHEMY_DATABASE_URI` 已设置，缺少专用只读诊断 DSN 时 inspect 仍返回配置错误，不会使用应用账号连接。CI 测试不代表生产账号权限已配置或元数据可见性已完整验证；Issue #332 的 baseline adoption 与旧生产库上线阻断继续有效。
