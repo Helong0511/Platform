@@ -394,7 +394,8 @@ async def log_activate(
         request: Optional[Request] = None,
         success: bool = True,
         error_message: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None
+        details: Optional[Dict[str, Any]] = None,
+        strict: bool = False
 ) -> None:
     """记录激活操作"""
     await log_user_action(
@@ -407,7 +408,8 @@ async def log_activate(
         request=request,
         success=success,
         error_message=error_message,
-        details=details
+        details=details,
+        strict=strict
     )
 
 
@@ -420,7 +422,8 @@ async def log_deactivate(
         request: Optional[Request] = None,
         success: bool = True,
         error_message: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None
+        details: Optional[Dict[str, Any]] = None,
+        strict: bool = False
 ) -> None:
     """记录禁用操作"""
     await log_user_action(
@@ -433,7 +436,8 @@ async def log_deactivate(
         request=request,
         success=success,
         error_message=error_message,
-        details=details
+        details=details,
+        strict=strict
     )
 
 
