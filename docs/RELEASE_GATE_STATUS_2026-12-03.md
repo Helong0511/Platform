@@ -306,3 +306,31 @@ PR #338 只修订执行手册，不是生产凭据变更。JWT RSA/TLS/GAM 新�
 ### 18.4 发布结论
 
 **当前 main 的 PR #363/#364 合并后 Full Audit 与 Emergency Security 均已全绿；生产上线仍未完成。** 本节的 CI 证据只覆盖隔离 CI 环境。不得据此开启 CPS Worker、执行旧生产库迁移、宣称凭据已轮换，或将系统标记为已上线。
+
+
+## 19. 2026-12-03 CPS Outbox 恢复边界与最新 main CI（PR #365、#366）
+
+### 19.1 当前 main 与合并后 CI
+
+- 当前 main HEAD：`9007b13a106684978fa852d2d00053cbbb618009`（PR #366 合并提交）。
+- PR #365 已合并：修正前端路由矩阵中顶层 404 冒烟覆盖状态的历史文案冲突，并记录此前 CPS 快照严格编码加固的发布证据。
+- PR #365 合并后 main push：Full Audit run `47088202223` 的 backend、frontend、Python 兼容性共 6 项全部 completed/success；Emergency Security run `47088202145` 的 2 项全部 completed/success。
+- PR #366 已合并：补齐 CPS Retry Outbox 过期处理中记录的恢复候选条件，将缺失 `heartbeat_at` 的异常租约纳入 fail-closed 恢复；新增 MySQL 8.0 / REPEATABLE READ 回归测试，异常记录停车为 `unknown`，保留 dispatch_count，不自动重发。
+- PR #366 合并后 main push：Full Audit run `47089378276` 的 backend、frontend、Python 兼容性共 6 项全部 completed/success；Emergency Security run `47089378269` 的 2 项全部 completed/success。
+
+### 19.2 CPS 恢复修复的安全边界
+
+- 新增条件用于识别心跳缺失的异常 processing 租约；恢复逻辑仍不会发起 HTTP 请求，也不会把记录重新放回 pending。
+- 若原决策已持久化 sent，仅修复 Outbox/Attempt 状态；否则转为 unknown 并等待人工核对。
+- 该修复不构成 CPS 真实下游交付验收，不改变 Retry Outbox Worker 默认关闭的生产策略。真实下游响应、超时/断连、财务金额/数量/币种对账、备份恢复与生产灰度仍需独立验证。
+
+### 19.3 当前发布门禁
+
+- 当前 main Branch API 仍返回 `protected=false`、`protection.enabled=false`、required status checks enforcement 为 off；当前 GitHub 连接无仓库管理权限，须由仓库管理员配置并复核 Ruleset。
+- Issue #332 的旧生产库受控 baseline adoption 尚未实现；只读 inventory 的元数据可见性仍未被证明完整，旧库不得直接执行 migration apply。
+- Issue #143 的 JWT/TLS/GAM 凭据实际轮换、所有消费者切换、旧凭据撤销和 Git 历史清理仍无生产证据。
+- Issue #266 的通用 Scheduler 完整 fencing 与逐业务副作用保护仍未完成。
+- Issue #272 的全站页面逐角色、真实 API、异常态、筛选分页和写操作验收仍未完成。
+- 生产 SSH 部署、生产等价备份恢复演练、迁移/回滚、systemd/Nginx/监控健康检查及业务冒烟仍未取得可核验证据。
+
+**结论：PR #365/#366 已合并，合并后 main Full Audit 与 Emergency Security 均全绿；生产上线仍未完成，所有未取得生产证据的门禁继续保持阻断。**
