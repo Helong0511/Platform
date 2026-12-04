@@ -10,7 +10,7 @@ from app.db.migrations.schema_inspector import _QUERIES, inspect_mysql_schema
 
 
 _WRITE_SQL = re.compile(
-    r"\\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE|RENAME|GRANT|REVOKE|CALL)\\b",
+    r"\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE|RENAME|GRANT|REVOKE|CALL)\b",
     re.IGNORECASE,
 )
 
@@ -37,4 +37,4 @@ def test_ledger_inspection_is_select_only_and_does_not_create_missing_ledger():
     source = inspect.getsource(inspect_mysql_schema)
     assert "SELECT COUNT(*) FROM information_schema.TABLES" in source
     assert "SELECT revision, checksum, status, execution_order" in source
-    assert not re.search(r"\\b(?:INSERT|UPDATE|DELETE|CREATE|ALTER|DROP)\\b", source, re.I)
+    assert not re.search(r"\b(?:INSERT|UPDATE|DELETE|CREATE|ALTER|DROP)\b", source, re.I)
