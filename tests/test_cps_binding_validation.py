@@ -69,6 +69,6 @@ async def test_cps_binding_options_queries_are_bounded_and_searchable():
     publisher_sql = str(db.statements[1])
     assert "LIMIT" in advertiser_sql.upper()
     assert "LIMIT" in publisher_sql.upper()
-    assert "advertiser_name" in advertiser_sql
-    assert "publisher_name" in publisher_sql
+    assert "advertiser_name" in advertiser_sql and "LIKE" in advertiser_sql.upper()
+    assert "publisher_name" in publisher_sql and "LIKE" in publisher_sql.upper()
     assert response["limit"] == 100
