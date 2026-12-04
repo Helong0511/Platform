@@ -18,3 +18,21 @@ def test_cli_requires_an_explicit_subcommand():
         assert exc.code == 2
     else:
         raise AssertionError("CLI must require an explicit command")
+
+
+def test_inspect_requires_dedicated_read_only_credential_without_app_dsn_fallback(
+    monkeypatch, capsys
+):
+    monkeypatch.delenv("CREDENTIALS_DIRECTORY", raising=False)
+    monkeypatch.delenv("SCHEMA_INSPECT_DATABASE_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "mysql+asyncmy://app:secret@db.internal/platform")
+    monkeypatch.setenv(
+        "SQLALCHEMY_DATABASE_URI",
+        "mysql+asyncmy://app:secret@db.internal/platform",
+    )
+
+    assert main(["inspect"]) == 2
+    captured = capsys.readouterr()
+    assert "dedicated read-only schema inspection credential is required" in captured.err
+    assert "secret" not in captured.out
+    assert "secret" not in captured.err
