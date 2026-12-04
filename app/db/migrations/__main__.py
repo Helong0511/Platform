@@ -12,6 +12,10 @@ import os
 import sys
 from pathlib import Path
 
+from app.db.migrations.backfill_contract import (
+    MigrationBackfillContractError,
+    validate_event_key_backfill_contract,
+)
 from app.db.migrations.manifest import MigrationManifestError, validate_manifest
 from app.db.migrations.sql_parser import MigrationSQLParseError, split_mysql_statements
 
@@ -38,8 +42,6 @@ def _read_credential(credential_name: str, *environment_names: str) -> str:
 
 
 def _validate() -> int:
-    from app.db.migrations.runner import _validate_event_key_backfill_contract
-
     migrations = validate_manifest()
     for migration in migrations:
         statements = split_mysql_statements(
@@ -52,7 +54,7 @@ def _validate() -> int:
                 f"migration contains no executable statements: {migration.revision}"
             )
         if migration.backfill_handler is not None:
-            _validate_event_key_backfill_contract(migration, statements)
+            validate_event_key_backfill_contract(migration, statements)
     print(f"Migration validation passed: {len(migrations)} revision(s); SQL syntax boundaries checked.")
     print("No database connection was opened; no SQL was executed.")
     return 0
@@ -70,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "validate":
         try:
             return _validate()
-        except (MigrationManifestError, MigrationSQLParseError, RuntimeError, OSError) as exc:
+        except (MigrationManifestError, MigrationSQLParseError, MigrationBackfillContractError, RuntimeError, OSError) as exc:
             print(f"Migration validation failed: {exc}", file=sys.stderr)
             return 1
 
