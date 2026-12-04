@@ -42,8 +42,6 @@ def test_cps_binding_id_rejects_ambiguous_or_non_positive_values(value):
 
 @pytest.mark.asyncio
 async def test_cps_binding_options_queries_are_bounded_and_searchable():
-    from types import SimpleNamespace
-
     from app.api_v1.cps import binding_options
 
     class FakeResult:
