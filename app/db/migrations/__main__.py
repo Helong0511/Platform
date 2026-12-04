@@ -12,6 +12,10 @@ import os
 import sys
 from pathlib import Path
 
+from app.db.migrations.backfill_contract import (
+    MigrationBackfillContractError,
+    validate_event_key_backfill_contract,
+)
 from app.db.migrations.manifest import MigrationManifestError, validate_manifest
 from app.db.migrations.sql_parser import MigrationSQLParseError, split_mysql_statements
 
@@ -38,11 +42,6 @@ def _read_credential(credential_name: str, *environment_names: str) -> str:
 
 
 def _validate() -> int:
-    from app.db.migrations.backfill_contract import (
-        MigrationBackfillContractError,
-        validate_event_key_backfill_contract,
-    )
-
     migrations = validate_manifest()
     for migration in migrations:
         statements = split_mysql_statements(
