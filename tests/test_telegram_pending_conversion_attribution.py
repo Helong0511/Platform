@@ -222,3 +222,34 @@ def test_telegram_receipt_only_event_is_not_promoted_to_conversion(monkeypatch):
     assert len(audits) == 1
     assert audits[0].outcome == "event_receipt_exists"
     assert audits[0].previous_status == audits[0].new_status == "pending"
+
+
+
+def test_telegram_approval_rejects_legacy_unknown_offer_currency(monkeypatch):
+    pending = _pending_record(datetime(2026, 11, 19, 10, 30, 0))
+    click = SimpleNamespace(
+        click_time=pending.click_time,
+        offer_id=11,
+        publisher_id=22,
+        advertiser_id=33,
+    )
+    offer = SimpleNamespace(
+        payout_currency="USD",
+        payout_currency_source="legacy_unknown",
+    )
+    fake_db = _install_fake_runtime(monkeypatch, [pending, None, None, None, click, offer])
+
+    handler = importlib.import_module(
+        "app.core.telegram.callback_handlers.postback_approval"
+    )
+    handler.process_pending_conversion(
+        pending_id=77,
+        action="approve",
+        callback_query_id="callback-legacy-unknown",
+        chat_id=100,
+        message_id=200,
+    )
+
+    assert fake_db.committed is False
+    assert pending.status == "pending"
+    assert not any(isinstance(item, PostbackConversion) for item in fake_db.added)
