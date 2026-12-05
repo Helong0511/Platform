@@ -31,11 +31,15 @@ class _ReadConnection:
     def __init__(self, row: dict[str, Any]):
         self.row = row
         self.statements: list[str] = []
+        self.selected = False
 
     async def execute(self, statement, params=None):
         sql = str(statement)
         self.statements.append(sql)
         if sql.lstrip().upper().startswith("SELECT"):
+            if self.selected:
+                return _Result()
+            self.selected = True
             return _Result([self.row])
         return _Result(rowcount=1)
 
