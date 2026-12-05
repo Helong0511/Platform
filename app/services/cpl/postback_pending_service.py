@@ -127,6 +127,10 @@ class PostbackPendingService:
             pending.currency,
             source=pending.currency_source,
         )
+        if currency_source.casefold() == "legacy_unknown":
+            raise ValueError(
+                "待审批 Postback 历史币种来源未知，不能使用占位币种入账"
+            )
         offer_id = click_assoc.get("offer_id") if click_assoc else None
         if offer_id:
             # 与 Offer 币种修改共用行锁，避免审批转正式记录期间发生币种切换。
