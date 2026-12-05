@@ -110,6 +110,7 @@ async def _scan_postback_table(connection, table: str, *, batch_size: int, apply
                     invalid.append({"id": int(row["id"]), "currency": current_currency, "source": current_source})
             if (
                 apply
+                and status == "valid"
                 and (row["currency"] != current_currency or row["currency_source"] != current_source)
                 and len(current_currency) <= 10
             ):
@@ -190,7 +191,7 @@ async def _scan_deduction_logs(connection, *, batch_size: int, apply: bool) -> d
                 invalid_count += 1
                 if len(invalid) < 200:
                     invalid.append({"id": int(row["id"]), "currency": currency, "source": source})
-            if apply and (row["currency"] != currency or row["currency_source"] != source):
+            if apply and status == "valid" and (row["currency"] != currency or row["currency_source"] != source):
                 updates.append({"id": int(row["id"]), "currency": currency, "currency_source": source, "old_currency": row["currency"], "old_currency_source": row["currency_source"]})
         if updates:
             update_result = await connection.execute(
@@ -256,7 +257,7 @@ async def _scan_report_logs(connection, *, batch_size: int, apply: bool) -> dict
                 invalid_count += 1
                 if len(invalid) < 200:
                     invalid.append({"id": int(row["id"]), "currency": currency, "source": source})
-            if apply and (row["currency"] != currency or row["currency_source"] != source):
+            if apply and status != "invalid" and (row["currency"] != currency or row["currency_source"] != source):
                 updates.append({"id": int(row["id"]), "currency": currency, "currency_source": source, "old_currency": row["currency"], "old_currency_source": row["currency_source"]})
         if updates:
             update_result = await connection.execute(
@@ -280,6 +281,55 @@ async def _scan_report_logs(connection, *, batch_size: int, apply: bool) -> dict
         "sources": dict(sorted(sources.items())),
         "invalid_count": invalid_count,
         "invalid_sample": invalid,
+    }
+
+
+async def _scan_offer_currency(connection) -> dict[str, Any]:
+    """只读审计 Offer 币种；不从当前配置反推历史合同币种。"""
+    result = await connection.execute(
+        text(
+            "SELECT id, payout_currency, payout_currency_source "
+            "FROM offers ORDER BY id"
+        )
+    )
+    rows = result.mappings().all()
+    result.close()
+
+    currencies: Counter[str] = Counter()
+    sources: Counter[str] = Counter()
+    invalid: list[dict[str, Any]] = []
+    legacy_unknown: list[dict[str, Any]] = []
+    invalid_count = 0
+    legacy_unknown_count = 0
+    for row in rows:
+        currency = str(row["payout_currency"] or "").strip().upper()
+        source = str(row["payout_currency_source"] or "legacy_unknown").strip()
+        currencies[currency or "NULL"] += 1
+        sources[source or "legacy_unknown"] += 1
+        if _iso_status(currency) != "valid":
+            invalid_count += 1
+            if len(invalid) < 200:
+                invalid.append(
+                    {"id": int(row["id"]), "currency": currency or None, "source": source}
+                )
+        if source == "legacy_unknown":
+            legacy_unknown_count += 1
+            if len(legacy_unknown) < 200:
+                legacy_unknown.append(
+                    {"id": int(row["id"]), "currency": currency or None}
+                )
+
+    return {
+        "table": "offers",
+        "scanned": len(rows),
+        "updated": 0,
+        "read_only": True,
+        "currencies": dict(sorted(currencies.items())),
+        "sources": dict(sorted(sources.items())),
+        "invalid_count": invalid_count,
+        "invalid_sample": invalid,
+        "legacy_unknown_count": legacy_unknown_count,
+        "legacy_unknown_sample": legacy_unknown,
     }
 
 
@@ -319,6 +369,8 @@ async def run_backfill(*, apply: bool, batch_size: int) -> list[dict[str, Any]]:
                         if len(invalid_configs) < 200:
                             invalid_configs.append({"id": int(row["id"]), "field": field, "currency": value, "source": source})
             results.append({"table": "cloak_configs", "scanned": len(rows), "sources": dict(sorted(config_sources.items())), "invalid_count": invalid_config_count, "invalid_sample": invalid_configs})
+            # Offer 当前币种不能证明历史合同币种；仅输出只读审计，不自动归因。
+            results.append(await _scan_offer_currency(connection))
             return results
     finally:
         await engine.dispose()
