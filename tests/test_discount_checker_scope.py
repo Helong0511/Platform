@@ -241,3 +241,29 @@ async def test_scope_lock_failure_prevents_offer_row_lock(monkeypatch):
         )
 
     execute_mock.assert_not_awaited()
+
+
+
+@pytest.mark.asyncio
+async def test_legacy_unknown_postback_currency_fails_closed_before_discount(monkeypatch):
+    calculate_discount = AsyncMock(
+        return_value=(Decimal("10.00"), Decimal("0"), None)
+    )
+    monkeypatch.setattr(module, "calculate_discount", calculate_discount)
+    monkeypatch.setattr(module, "find_deduction_config", AsyncMock(return_value=None))
+
+    with pytest.raises(DeductionProcessingError, match="Postback 历史币种来源未知"):
+        await DiscountChecker.calculate(
+            original_payout=Decimal("10.00"),
+            offer_id=22,
+            publisher_id=None,
+            product_id=None,
+            client_id=None,
+            advertiser_id=None,
+            click_id="click-legacy-postback-currency",
+            db=_OfferCurrencyDB("USD", "manual_config"),
+            currency="USD",
+            currency_source="legacy_unknown",
+        )
+
+    calculate_discount.assert_not_awaited()

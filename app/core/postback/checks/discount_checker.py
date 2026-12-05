@@ -74,6 +74,10 @@ class DiscountChecker:
             currency,
             source=currency_source,
         )
+        if currency_source.casefold() == "legacy_unknown":
+            raise DeductionProcessingError(
+                "Postback 历史币种来源未知，拒绝执行扣量和财务入账"
+            )
 
         # 全局加锁顺序必须是 scope 锁 -> Offer 行锁。
         # Offer 删除先锁 offer scope，再执行父行 DELETE；如果 Postback 先锁 Offer

@@ -127,6 +127,10 @@ class PostbackPendingService:
             pending.currency,
             source=pending.currency_source,
         )
+        if currency_source.casefold() == "legacy_unknown":
+            raise ValueError(
+                "待审批 Postback 历史币种来源未知，不能使用占位币种入账"
+            )
         offer_id = click_assoc.get("offer_id") if click_assoc else None
         if offer_id:
             # 与 Offer 币种修改共用行锁，避免审批转正式记录期间发生币种切换。
@@ -136,8 +140,15 @@ class PostbackPendingService:
             offer_row = offer_result.scalar_one_or_none()
             if offer_row is None:
                 raise ValueError("待审批 Postback 关联的 Offer 不存在，无法确认 payout 币种")
+            offer_currency_source = str(
+                offer_row.payout_currency_source or "system_fallback_usd"
+            ).strip()
+            # 历史 USD 仅是结构占位值，不能作为待审批财务记录的结算币种。
+            if offer_currency_source.casefold() == "legacy_unknown":
+                raise ValueError(
+                    "Offer 历史 PO 币种未知，请管理员依据可信合同/结算凭证确认后再审批"
+                )
             offer_currency = validate_iso_currency(offer_row.payout_currency or "USD")
-            offer_currency_source = offer_row.payout_currency_source or "system_fallback_usd"
             if currency_source.startswith("system_fallback"):
                 currency = offer_currency
                 currency_source = (
