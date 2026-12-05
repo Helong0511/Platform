@@ -70,3 +70,48 @@ async def test_web_pending_approval_rejects_legacy_unknown_offer_currency(monkey
     assert db.added == []
     assert pending.status == "pending"
     assert pending.approved_at is None
+
+
+
+@pytest.mark.asyncio
+async def test_web_pending_approval_rejects_legacy_unknown_postback_currency(monkeypatch):
+    pending = SimpleNamespace(
+        currency="USD",
+        currency_source="legacy_unknown",
+        click_id="trusted-click",
+        click_time=datetime(2026, 11, 19, 10, 30, 0),
+        platform="test-platform",
+        conversion_id="conversion-unknown-postback-currency",
+        event_name="purchase",
+        event_value=None,
+        original_payout=10,
+        payout=9,
+        devad_id=None,
+        os="Android",
+        carrier=None,
+        ip="192.0.2.10",
+        gid="202",
+        product_id=5,
+        client_id=6,
+        raw_data=None,
+        status="pending",
+        approved_at=None,
+    )
+    offer = SimpleNamespace(
+        payout_currency="USD",
+        payout_currency_source="manual_config",
+    )
+    db = _FakeDB(offer)
+    service = PostbackPendingService()
+    monkeypatch.setattr(
+        service,
+        "_resolve_click_assoc",
+        AsyncMock(return_value={"offer_id": 11}),
+    )
+
+    with pytest.raises(ValueError, match="Postback 历史币种来源未知"):
+        await service._create_conversion_from_pending(pending, db)
+
+    assert db.added == []
+    assert pending.status == "pending"
+    assert pending.approved_at is None
