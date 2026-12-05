@@ -72,7 +72,9 @@ MIGRATION_DATABASE_URL='mysql+asyncmy://独立迁移账号:密码@主机:3306/�
 MIGRATION_DATABASE_URL='mysql+asyncmy://独立迁移账号:密码@主机:3306/数据库' python -m scripts.backfill_currency_attribution --apply --batch-size 500
 ```
 
-脚本每批按主键扫描并提交，重跑时跳过已归因来源；输出各表币种/来源分组、ISO 无效数量及最多 200 条样例，不打印 DSN、原始 payload 或 PII。默认 dry-run；只有传入 `--apply` 才会写入。必须使用独立 `MIGRATION_DATABASE_URL`，不会回退到应用 DSN。
+脚本每批按主键扫描并提交，重跑时跳过已归因来源；输出各表币种/来源分组、ISO 无效数量及最多 200 条样例，不打印 DSN、原始 payload 或 PII。默认 dry-run；只有传入 `--apply` 才会写入。必须使用独立 `MIGRATION_DATABASE_URL`，不会回退到应用 DSN。发现无效 ISO 4217 代码的记录只进入异常清单，回填不会写入该记录；应先依据可信业务凭证修正，不能静默替换成 USD。
+
+Offer 的 `payout_currency` / `payout_currency_source` 由同一脚本增加只读审计：输出币种/来源分组、无效代码及 `legacy_unknown` 样例，不执行 UPDATE。当前 Offer 币种不能证明历史合同币种，必须依据合同、上游结算单等证据人工归因；不得从当前配置反推历史金额币种。
 
 脚本处理后：
 
@@ -80,7 +82,7 @@ MIGRATION_DATABASE_URL='mysql+asyncmy://独立迁移账号:密码@主机:3306/�
 - 历史正式/待审批 Postback 转化从原始 JSON 的 `currency` / `currency_code` / `currencyCode`（含 `_payload` 包装）还原币种和字段来源；确实缺失时设置 USD，来源为 `system_fallback_usd`。非空无效币种保留原值并列入异常清单，不会静默替换。
 - 历史第三方 Purchase 日志中缺失币种的行设置为 USD，来源为 `system_fallback_usd`。
 - 历史 Purchase 日志中已有非空币种的行来源标记为 `legacy_unknown`。迁移不猜测其来源，不修改已有币种和任何金额。
-- 历史非空币种仍须由后续只读审计识别无效/撤销代码，并结合 Postback 原始数据、历史配置快照、报表参数及审计记录还原来源；无证据的行继续保持 `legacy_unknown`，不能伪造来源。
+- 历史非空币种仍须由只读审计识别无效/撤销代码，并结合 Postback 原始数据、历史配置快照、报表参数及审计记录还原来源；无证据的行继续保持 `legacy_unknown`，不能伪造来源。Offer 历史币种同样只做审计，不自动回填。
 
 ## 上线前必须执行的只读核验
 
