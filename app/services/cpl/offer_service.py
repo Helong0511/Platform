@@ -45,6 +45,14 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def _is_unsafe_legacy_currency_fallback(current_source: Any, requested_source: Any) -> bool:
+    """禁止把历史未知币种通过空值 USD 兜底改写成已知来源。"""
+    return (
+        str(current_source or "").strip().casefold() == "legacy_unknown"
+        and str(requested_source or "").strip().casefold() == "system_fallback_usd"
+    )
+
+
 def _get_sync_short_links_for_offer():
     """延迟导入短链接同步函数，避免 offer_service 与 API 层循环依赖。"""
     from app.api_v1.cpl.offers import sync_short_links_for_offer
@@ -292,6 +300,20 @@ class OfferService(BaseService[Offer]):
         # 币种是 Offer 上游 PO 与所有渠道下游 PO 的共同计价单位。
         # 已产生转化后禁止变更，避免同一 Offer 历史收入跨币种混算。
         if "payout_currency" in offer_data:
+            requested_currency_source = (
+                offer_data.get("_payout_currency_source") or "manual_config"
+            )
+            if _is_unsafe_legacy_currency_fallback(
+                offer.payout_currency_source,
+                requested_currency_source,
+            ):
+                raise_api_exception(
+                    ErrorCode.CONFLICT,
+                    detail=(
+                        "Offer 历史 PO 币种来源未知，不能通过空值 USD 兜底确认；"
+                        "请依据合同或上游结算凭证明确选择币种"
+                    ),
+                )
             new_currency = validate_iso_currency(offer_data.get("payout_currency") or "USD")
             if new_currency != (offer.payout_currency or "USD"):
                 conversion_result = await self.db.execute(
@@ -329,9 +351,7 @@ class OfferService(BaseService[Offer]):
                             detail="已有渠道下游 PO 配置，变更币种前必须在同一请求中重新提交全部渠道配置。"
                         )
             offer.payout_currency = new_currency
-            offer.payout_currency_source = (
-                offer_data.get("_payout_currency_source") or "manual_config"
-            )
+            offer.payout_currency_source = requested_currency_source
 
         # 保存旧的tracklink，用于检测变化
         old_downstream_tracklink = offer.downstream_tracklink
