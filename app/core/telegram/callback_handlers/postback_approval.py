@@ -385,6 +385,10 @@ def process_pending_conversion(
                     getattr(pending, "currency", None),
                     source=getattr(pending, "currency_source", None),
                 )
+                if currency_source.casefold() == "legacy_unknown":
+                    raise ValueError(
+                        "待审批 Postback 历史币种来源未知，不能使用占位币种入账"
+                    )
                 if offer_id:
                     offer_row = db.execute(
                         sync_select(Offer)
